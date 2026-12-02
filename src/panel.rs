@@ -8,16 +8,27 @@ use std::sync::{Arc, RwLock};
 use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
+use crate::failures;
 use crate::paused;
 use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
 use crate::source::{
-    HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
+    AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
 };
 use crate::timeline;
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
+/// Most runs one bulk or group action touches.
+const BULK: usize = 200;
+/// Three missed five-minute schedules.
+const STALE_RECOVER_MS: i64 = 15 * 60 * 1000;
+
+struct Done {
+    applied: bool,
+    queued: bool,
+    problem: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Req {
@@ -83,6 +94,8 @@ impl Panel {
             ),
             ("stats.html", include_str!("../templates/stats.html")),
             ("overdue.html", include_str!("../templates/overdue.html")),
+            ("recover.html", include_str!("../templates/recover.html")),
+            ("failures.html", include_str!("../templates/failures.html")),
             ("paused.html", include_str!("../templates/paused.html")),
             ("rows.html", include_str!("../templates/rows.html")),
             (
@@ -128,10 +141,13 @@ impl Panel {
             .filter(|s| !s.is_empty())
             .collect();
         match (req.method.as_str(), segments.as_slice()) {
-            ("GET" | "HEAD", []) => self.dashboard(&settings).await,
-            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial().await,
+            ("GET" | "HEAD", []) => self.dashboard(None, &settings).await,
+            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(&settings).await,
             ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
             ("GET" | "HEAD", ["paused"]) => self.paused(&req, &settings).await,
+            ("GET" | "HEAD", ["failures"]) => self.failures(&req, None, &settings).await,
+            ("POST", ["failures", key, "retry"]) => self.retry_group(&req, &settings, key).await,
+            ("POST", ["recover"]) => self.recover(&req, &settings).await,
             ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
             ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
@@ -166,7 +182,23 @@ impl Panel {
         }
     }
 
-    async fn overview(&self) -> Result<minijinja::Value, String> {
+    /// What the overdue banner and list need, on every page that shows them.
+    async fn health(&self, settings: &Settings) -> Result<minijinja::Value, String> {
+        let overdue = self.source.overdue().await?;
+        let lost = self.source.lease_lost().await?;
+        let heartbeat = self.source.last_recover().await?;
+        let age = heartbeat
+            .as_deref()
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .map(|at| (Timestamp::now() - at).as_millis() as i64);
+        Ok(context! {
+            overdue, lost, can_act => !settings.read_only,
+            recover_age => age.map(timeline::human),
+            recover_stale => age.is_some_and(|ms| ms > STALE_RECOVER_MS),
+        })
+    }
+
+    async fn overview(&self, settings: &Settings) -> Result<minijinja::Value, String> {
         let runs = self
             .source
             .runs(RunQuery {
@@ -184,32 +216,32 @@ impl Panel {
             .take(5)
             .collect();
         let recent: Vec<&RunRow> = runs.iter().take(8).collect();
-        let overdue = self.source.overdue().await?;
+        let health = self.health(settings).await?;
         Ok(context! {
-            base => self.base(), stats, failed, recent, overdue, sample => SAMPLE, read_only => true,
+            base => self.base(), stats, failed, recent, sample => SAMPLE, read_only => true, ..health,
         })
     }
 
-    async fn dashboard(&self, settings: &Settings) -> Resp {
-        match self.overview().await {
+    async fn dashboard(&self, note: Option<String>, settings: &Settings) -> Resp {
+        match self.overview(settings).await {
             Ok(overview) => self.render(
                 "dashboard.html",
-                context! { page => "dashboard", paused => !settings.enabled, ..overview },
+                context! { page => "dashboard", paused => !settings.enabled, note, ..overview },
             ),
             Err(e) => Resp::text(500, &e),
         }
     }
 
-    async fn stats_partial(&self) -> Resp {
-        match self.overview().await {
+    async fn stats_partial(&self, settings: &Settings) -> Resp {
+        match self.overview(settings).await {
             Ok(overview) => self.render("stats.html", overview),
             Err(e) => Resp::text(500, &e),
         }
     }
 
     async fn paused(&self, req: &Req, settings: &Settings) -> Resp {
-        let (paused, overdue) = match (self.source.paused().await, self.source.overdue().await) {
-            (Ok(paused), Ok(overdue)) => (paused, overdue),
+        let (paused, health) = match (self.source.paused().await, self.health(settings).await) {
+            (Ok(paused), Ok(health)) => (paused, health),
             (Err(e), _) | (_, Err(e)) => return Resp::text(500, &e),
         };
         let board = paused::board(paused.entries, Timestamp::now());
@@ -235,11 +267,183 @@ impl Panel {
         self.render(
             "paused.html",
             context! {
-                base => self.base(), page => "paused", tab, tabs, rows, overdue,
+                base => self.base(), page => "paused", tab, tabs, rows,
                 capped => paused.capped, limit => PAUSED_LIMIT,
-                read_only => settings.read_only,
+                read_only => settings.read_only, ..health,
             },
         )
+    }
+
+    async fn failures(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
+        let found = match self.source.failures().await {
+            Ok(found) => found,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let groups = failures::group(found.failures);
+        let selected = req
+            .query
+            .get("group")
+            .and_then(|key| groups.iter().find(|g| &g.key == key));
+        let runs: Vec<&RunRow> = selected
+            .iter()
+            .flat_map(|g| g.runs.iter().take(BULK).map(|f| &f.run))
+            .collect();
+        self.render(
+            "failures.html",
+            context! {
+                base => self.base(), page => "failures", note,
+                selected => selected, runs, groups => &groups,
+                capped => found.capped, sample => WORKFLOW_SAMPLE, limit => BULK,
+                can_act => !settings.read_only, read_only => true,
+            },
+        )
+    }
+
+    /// Retry the runs of one failure group. The server picks them, so the browser sends no IDs.
+    async fn retry_group(&self, req: &Req, settings: &Settings, key: &str) -> Resp {
+        if let Some(refused) = self.refuse(req, settings) {
+            return refused;
+        }
+        let found = match self.source.failures().await {
+            Ok(found) => found,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let Some(group) = failures::group(found.failures)
+            .into_iter()
+            .find(|g| g.key == key)
+        else {
+            return self
+                .failures(
+                    req,
+                    Some("retry: that group has no failed runs now".into()),
+                    settings,
+                )
+                .await;
+        };
+        let ids: Vec<&str> = group
+            .runs
+            .iter()
+            .take(BULK)
+            .map(|f| f.run.id.as_str())
+            .collect();
+        let note = self.apply_many("retry", &ids, req).await;
+        self.failures(req, Some(note), settings).await
+    }
+
+    /// Queue an advance job for every overdue run.
+    async fn recover(&self, req: &Req, settings: &Settings) -> Resp {
+        if let Some(refused) = self.refuse(req, settings) {
+            return refused;
+        }
+        let overdue = match self.source.overdue().await {
+            Ok(overdue) => overdue,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let (mut queued, mut left, mut problem) = (0, 0, None);
+        for run in &overdue {
+            match self.source.requeue(&run.id).await {
+                Ok(true) => {
+                    queued += 1;
+                    problem = problem.or(self.record(&run.id, "recover", None, req).await.err());
+                }
+                Ok(false) => left += 1,
+                Err(e) => {
+                    left += 1;
+                    problem = Some(e);
+                }
+            }
+        }
+        let mut note = format!("recover: {queued} queued for a worker");
+        if left > 0 {
+            note += &format!(", {left} need workflow:recover");
+        }
+        if let Some(problem) = problem {
+            note += &format!(" ({problem})");
+        }
+        self.dashboard(Some(note), settings).await
+    }
+
+    async fn record(
+        &self,
+        run_id: &str,
+        action: &str,
+        detail: Option<String>,
+        req: &Req,
+    ) -> Result<(), String> {
+        self.source
+            .audit(AuditEntry {
+                run_id: run_id.to_owned(),
+                action: action.to_owned(),
+                actor_ip: req.ip.to_string(),
+                detail,
+            })
+            .await
+            .map_err(|e| format!("not written to the audit log: {e}"))
+    }
+
+    /// Run one action, remembering it. A retry deletes the failed step, so what it said is read
+    /// first and kept in the audit log. The second value reports a follow-up that went wrong.
+    async fn perform(&self, action: &str, id: &str, req: &Req) -> Result<Done, String> {
+        let detail = match action {
+            "retry" => self.source.run(id).await?.map(|(_, steps)| {
+                steps
+                    .iter()
+                    .filter(|s| s.status == "failed")
+                    .map(|s| {
+                        format!(
+                            "step `{}` had failed after {} {}: {}",
+                            s.name,
+                            s.tries,
+                            if s.tries == 1 { "try" } else { "tries" },
+                            s.error.as_deref().unwrap_or("no error recorded")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }),
+            "resume" => req
+                .form
+                .get("token")
+                .map(|t| format!("token `{}`", t.trim())),
+            _ => None,
+        };
+        let mut done = Done {
+            applied: self.do_action(action, id, req).await?,
+            queued: false,
+            problem: None,
+        };
+        if done.applied {
+            done.problem = self.record(id, action, detail, req).await.err();
+            if action == "retry" {
+                match self.source.requeue(id).await {
+                    Ok(queued) => done.queued = queued,
+                    Err(e) => done.problem = Some(format!("could not queue it now: {e}")),
+                }
+            }
+        }
+        Ok(done)
+    }
+
+    async fn apply_many(&self, action: &str, ids: &[&str], req: &Req) -> String {
+        let (mut done, mut skipped, mut waiting, mut problem) = (0, 0, 0, None);
+        for id in ids {
+            match self.perform(action, id, req).await {
+                Ok(result) if result.applied => {
+                    done += 1;
+                    waiting += usize::from(action == "retry" && !result.queued);
+                    problem = problem.or(result.problem);
+                }
+                _ => skipped += 1,
+            }
+        }
+        let mut note = format!("{action}: {done} done, {skipped} skipped");
+        if waiting > 0 {
+            note += &format!("; {waiting} wait for workflow:recover");
+        }
+        if let Some(problem) = problem {
+            note += &format!(" ({problem})");
+        }
+        note
     }
 
     async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
@@ -348,15 +552,23 @@ impl Panel {
                     }
                 };
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
+                let (log, lost) = match (
+                    self.source.audit_log(&run.id).await,
+                    self.source.lease_lost().await,
+                ) {
+                    (Ok(log), Ok(lost)) => (log, lost.contains(&run.id)),
+                    (Err(e), _) | (_, Err(e)) => return Resp::text(500, &e),
+                };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
                 Ok(Some(row)) => self.render(
                     "run.html",
                     context! {
+                        log => self.source.audit_log(id).await.unwrap_or_default(),
                         base => self.base(), page => "runs", run => row.run,
                         archived_steps => row.archived_steps, note, read_only => true,
                     },
@@ -414,15 +626,26 @@ impl Panel {
         if let Some(refused) = self.refuse(req, settings) {
             return refused;
         }
-        let note = match self.do_action(action, id, req).await {
-            Ok(true) if action == "retry" => {
-                "retry: done. It continues when workflow:recover and a queue worker run.".to_owned()
+        let note = match self.perform(action, id, req).await {
+            Ok(done) if done.applied => {
+                let mut note = match action {
+                    "retry" if done.queued => "retry: done. Queued for a worker now.",
+                    "retry" => {
+                        "retry: done. It continues when workflow:recover and a queue worker run."
+                    }
+                    "resume" => {
+                        "resume: done. The status updates once a queue worker runs the run."
+                    }
+                    "cancel" => "cancel: done",
+                    _ => "done",
+                }
+                .to_owned();
+                if let Some(problem) = done.problem {
+                    note += &format!(" ({problem})");
+                }
+                note
             }
-            Ok(true) if action == "resume" => {
-                "resume: done. The status updates once a queue worker runs the run.".to_owned()
-            }
-            Ok(true) => format!("{action}: done"),
-            Ok(false) => format!("{action}: not applicable to this run"),
+            Ok(_) => format!("{action}: not applicable to this run"),
             Err(e) => format!("{action}: {e}"),
         };
         self.run_page(id, Some(note), settings).await
@@ -448,16 +671,9 @@ impl Panel {
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .take(200)
+            .take(BULK)
             .collect();
-        let (mut done, mut skipped) = (0, 0);
-        for id in &ids {
-            match self.do_action(action, id, req).await {
-                Ok(true) => done += 1,
-                _ => skipped += 1,
-            }
-        }
-        let note = format!("{action}: {done} done, {skipped} skipped");
+        let note = self.apply_many(action, &ids, req).await;
         self.runs_with_note(req, Some(note), settings).await
     }
 

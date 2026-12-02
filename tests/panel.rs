@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use workflow_lens::source::{BoxFuture, RunDetail, SourceResult};
+use workflow_lens::source::{AuditEntry, BoxFuture, RunDetail, SourceResult};
 use workflow_lens::*;
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -576,4 +576,159 @@ async fn refreshing_blocks_do_not_leak_their_htmx_attributes() {
         let body = panel().handle(get(path, "127.0.0.1")).await.body;
         assert!(body.contains("hx-disinherit=\"*\""), "{path}");
     }
+}
+
+/// A source that can queue jobs and keeps an audit log, for the recovery features.
+#[derive(Default)]
+struct Recovering {
+    events: Log,
+    audit: Arc<Mutex<Vec<AuditEntry>>>,
+}
+
+fn base() -> Fake {
+    Fake(runs(), Log::default())
+}
+
+impl Source for Recovering {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move { base().run(&id).await })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![row("dddddddd-4", "drip", "running")]) })
+    }
+    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+        Box::pin(async { Ok(vec!["dddddddd-4".into()]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn retry(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        self.events.lock().unwrap().push(format!("retry {id}"));
+        Box::pin(async { Ok(true) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn requeue(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        self.events.lock().unwrap().push(format!("requeue {id}"));
+        Box::pin(async { Ok(true) })
+    }
+    fn audit(&self, entry: AuditEntry) -> BoxFuture<'_, SourceResult<()>> {
+        self.audit.lock().unwrap().push(entry);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn recovering(read_only: bool) -> (Panel, Log, Arc<Mutex<Vec<AuditEntry>>>) {
+    let source = Recovering::default();
+    let (events, audit) = (source.events.clone(), source.audit.clone());
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            read_only,
+            ..Settings::default()
+        })
+        .unwrap();
+    let panel = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(source),
+        Box::new(store),
+    );
+    (panel, events, audit)
+}
+
+fn group_key(body: &str) -> String {
+    let start = body.find("failures?group=").unwrap() + "failures?group=".len();
+    body[start..start + 16].to_owned()
+}
+
+#[tokio::test]
+async fn failures_are_grouped_and_a_group_is_retried_and_audited() {
+    let (p, events, audit) = recovering(false);
+    let list = p.handle(get("/failures", "127.0.0.1")).await.body;
+    assert!(
+        list.contains("charge") && list.contains("declined"),
+        "{list}"
+    );
+    assert!(!list.contains("Retry group"));
+    let key = group_key(&list);
+
+    let mut req = get("/failures", "127.0.0.1");
+    req.query.insert("group".into(), key.clone());
+    let one = p.handle(req).await.body;
+    assert!(one.contains("Retry group") && one.contains("bbbbbbbb-2"));
+
+    let path = format!("/failures/{key}/retry");
+    let r = p.handle(act(&path, &[], true)).await;
+    assert!(r.body.contains("retry: 1 done, 0 skipped"), "{}", r.body);
+    assert_eq!(
+        *events.lock().unwrap(),
+        ["retry bbbbbbbb-2", "requeue bbbbbbbb-2"]
+    );
+    assert_eq!(
+        *audit.lock().unwrap(),
+        [AuditEntry {
+            run_id: "bbbbbbbb-2".into(),
+            action: "retry".into(),
+            actor_ip: "127.0.0.1".into(),
+            detail: Some("step `charge` had failed after 3 tries: declined".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn retry_says_it_was_queued_and_resume_audit_keeps_only_the_token() {
+    let (p, _, audit) = recovering(false);
+    let r = p.handle(act("/runs/bbbbbbbb-2/retry", &[], true)).await;
+    assert!(r.body.contains("Queued for a worker now"), "{}", r.body);
+    p.handle(act(
+        "/runs/cccccccc-3/resume",
+        &[("token", "approve"), ("value", "\"secret\"")],
+        true,
+    ))
+    .await;
+    let audit = audit.lock().unwrap();
+    assert_eq!(audit[1].detail.as_deref(), Some("token `approve`"));
+}
+
+#[tokio::test]
+async fn recover_and_group_retry_are_guarded() {
+    let (p, events, _) = recovering(true);
+    assert_eq!(p.handle(act("/recover", &[], true)).await.status, 403);
+    assert_eq!(
+        p.handle(act("/failures/abc/retry", &[], true)).await.status,
+        403
+    );
+    assert!(
+        !p.handle(get("/", "127.0.0.1"))
+            .await
+            .body
+            .contains("Recover overdue")
+    );
+    let (p, events_writable, audit) = recovering(false);
+    assert_eq!(p.handle(act("/recover", &[], false)).await.status, 403);
+    assert!(events.lock().unwrap().is_empty() && events_writable.lock().unwrap().is_empty());
+
+    let r = p.handle(act("/recover", &[], true)).await;
+    assert!(
+        r.body.contains("recover: 1 queued for a worker"),
+        "{}",
+        r.body
+    );
+    assert_eq!(*events_writable.lock().unwrap(), ["requeue dddddddd-4"]);
+    assert_eq!(audit.lock().unwrap()[0].action, "recover");
+}
+
+#[tokio::test]
+async fn a_lost_lease_is_labelled_and_a_missing_heartbeat_is_said() {
+    let (p, ..) = recovering(false);
+    let body = p.handle(get("/", "127.0.0.1")).await.body;
+    assert!(body.contains("Lease lost") && body.contains("Recover overdue"));
+    assert!(body.contains("No recover heartbeat has been recorded"));
 }

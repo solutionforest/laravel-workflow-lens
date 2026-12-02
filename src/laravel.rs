@@ -6,18 +6,21 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use jiff::{SignedDuration, Timestamp};
+use laravel::config::queue::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::view::Html;
 use laravel::workflow::{self, RunId};
 
+use crate::audit;
 use crate::history;
 use crate::panel::{Panel, Req};
 use crate::paused;
 use crate::settings::FileSettings;
 use crate::source::{
-    BoxFuture, HistoryQuery, HistoryRow, PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow,
-    Source, SourceResult, StepRow, WorkflowSummary,
+    AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, PAUSED_LIMIT,
+    Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow, WORKFLOW_SAMPLE,
+    WorkflowSummary,
 };
 
 /// How the app mounts the dashboard.
@@ -255,6 +258,48 @@ fn text(value: &serde_json::Value, key: &str) -> Option<String> {
     }
 }
 
+/// Put the advance job for `id` on its database queue. `false` for other queue drivers.
+async fn queue_advance(id: RunId) -> laravel::Result<bool> {
+    let key = id.to_string();
+    let rows: Vec<(String, String, String)> = db::table(table())
+        .select(["workflow", "connection", "queue"])
+        .filter(col("id").eq(key.clone()))
+        .limit(1)
+        .get()
+        .await?;
+    let Some((workflow, connection, queue)) = rows.into_iter().next() else {
+        return Ok(false);
+    };
+    let config = laravel::config();
+    let Some(ConnectionConfig::Database(settings)) = config.queue.connections.get(&connection)
+    else {
+        return Ok(false);
+    };
+    let jobs = match &settings.connection {
+        Some(name) => db::connection(name)?,
+        None => db::default_connection()?,
+    };
+    let now = Timestamp::now();
+    let payload = serde_json::json!({
+        "version": 1,
+        "id": RunId::generate().to_string(),
+        "job": "laravel.workflow.advance.v1",
+        "display_name": format!("workflow {}", workflow.rsplit("::").next().unwrap_or(&workflow)),
+        "data": { "run_id": key },
+        "dispatched_at": now.as_second(),
+    });
+    jobs.table(settings.table.as_str())
+        .insert(db::values! {
+            queue: queue,
+            payload: payload.to_string(),
+            attempts: 0,
+            available_at: now,
+            created_at: now,
+        })
+        .await?;
+    Ok(true)
+}
+
 impl Source for DbSource {
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async move {
@@ -332,6 +377,83 @@ impl Source for DbSource {
                 .unwrap_or_default();
             Ok(Some((run, steps)))
         })
+    }
+
+    fn failures(&self) -> BoxFuture<'_, SourceResult<Failures>> {
+        Box::pin(async move {
+            let mut runs = self
+                .runs(RunQuery {
+                    status: Some("failed".into()),
+                    workflow: None,
+                    limit: WORKFLOW_SAMPLE + 1,
+                })
+                .await?;
+            let capped = runs.len() > WORKFLOW_SAMPLE;
+            runs.truncate(WORKFLOW_SAMPLE);
+            let mut steps = BTreeMap::new();
+            // In chunks, to stay under the database's bound-parameter limit.
+            for chunk in runs.chunks(500) {
+                let ids: Vec<&str> = chunk.iter().map(|run| run.id.as_str()).collect();
+                let rows: Vec<(String, String, Option<String>)> = db::table(steps_table())
+                    .select(["run_id", "name", "error"])
+                    .filter(col("status").eq("failed") & col("run_id").is_in(ids))
+                    .get()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                steps.extend(
+                    rows.into_iter()
+                        .map(|(id, name, error)| (id, (name, error))),
+                );
+            }
+            let failures = runs
+                .into_iter()
+                .map(|run| {
+                    let (step, error) = steps
+                        .remove(&run.id)
+                        .map_or((None, None), |(name, error)| (Some(name), error));
+                    Failure { run, step, error }
+                })
+                .collect();
+            Ok(Failures { failures, capped })
+        })
+    }
+
+    /// The framework's dispatch of its advance job is private, so for a `database` queue this
+    /// writes the job row itself, in the payload format that driver reads (`laravel-rust` 0.1.4).
+    fn requeue(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let id = id.parse::<RunId>();
+        Box::pin(async move {
+            let Ok(id) = id else { return Ok(false) };
+            queue_advance(id).await.map_err(|e| e.to_string())
+        })
+    }
+
+    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+        Box::pin(async move {
+            db::table(table())
+                .filter(
+                    col("status").eq("running")
+                        & (col("leased_until").is_null()
+                            | col("leased_until").le(Timestamp::now())),
+                )
+                .limit(PAUSED_LIMIT as u64)
+                .pluck("id")
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn audit(&self, entry: AuditEntry) -> BoxFuture<'_, SourceResult<()>> {
+        Box::pin(async move { audit::write(entry).await.map_err(|e| e.to_string()) })
+    }
+
+    fn audit_log(&self, run_id: &str) -> BoxFuture<'_, SourceResult<Vec<AuditRow>>> {
+        let run_id = run_id.to_owned();
+        Box::pin(async move { audit::log(&run_id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn last_recover(&self) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async { audit::last_recover().await.map_err(|e| e.to_string()) })
     }
 
     fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
@@ -443,8 +565,8 @@ impl Source for DbSource {
 
     /// The framework's `Store::retry` is not public, so this makes the same two writes it makes:
     /// the failed run goes back to `pending` with a wake time of now, and its failed steps are
-    /// deleted. The queue job is not dispatched here (that is private too); the app's
-    /// `workflow:recover` picks the run up as overdue, so schedule that command.
+    /// deleted. Queueing the job is `requeue`; where that cannot, `workflow:recover` picks the
+    /// run up as overdue.
     fn retry(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let id = id.parse::<RunId>();
         Box::pin(async move {

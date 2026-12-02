@@ -1,7 +1,7 @@
 <div class="panel">{% if runs %}<table><thead><tr>{% if not read_only %}<th style="width:44px"></th>{% endif %}<th>Workflow / Run</th><th>Status</th><th>Started (UTC)</th><th>Error</th></tr></thead><tbody>
 {% for r in runs %}{% set archived = r.archived_steps is defined and r.archived_steps is not none %}<tr>{% if not read_only %}<td>{% if not archived %}<input type="checkbox" class="wf-sel" value="{{ r.id }}" aria-label="Select run {{ r.id }}">{% endif %}</td>{% endif %}
 <td><a class="table-link" href="{{ base }}/runs/{{ r.id }}"><b>{{ r.workflow }}</b>{% if archived %}<span class="tag">Archived</span>{% endif %}<span class="id">…{{ r.id[-8:] }}</span></a></td>
-<td><span class="pill s-{{ r.status }}"><span class="dot"></span>{{ r.status }}</span></td>
+<td><span class="pill s-{{ r.status }}"><span class="dot"></span>{{ r.status }}</span>{% if lost is defined and r.id in lost %} <span class="tag lost">Lease lost</span>{% endif %}</td>
 <td class="when">{{ r.created_at[:19]|replace("T", " ") }}</td><td class="errtext">{{ r.error or "" }}</td></tr>{% endfor %}
 </tbody></table>{% else %}<div class="empty">No matching runs.</div>{% endif %}</div>
 {% if number is defined and (number > 1 or next) %}

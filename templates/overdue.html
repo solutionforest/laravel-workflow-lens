@@ -1,3 +1,4 @@
 {% if overdue %}<div class="alert" role="alert"><b>{{ overdue|length }}{% if overdue|length >= 50 %}+{% endif %} overdue {{ "run" if overdue|length == 1 else "runs" }}</b>
-<span>Nothing is advancing {{ "it" if overdue|length == 1 else "them" }}. Check that a queue worker is running and <code>workflow:recover</code> is scheduled.</span>
+<span>Nothing is advancing {{ "it" if overdue|length == 1 else "them" }}. Check that a queue worker is running and <code>workflow:recover</code> is scheduled.{% if recover_age %} <code>workflow:recover</code> last reported {{ recover_age }} ago.{% else %} No recover heartbeat has been recorded.{% endif %}</span>
 <a href="{{ base }}/paused#overdue">View</a></div>{% endif %}
+{% if recover_stale and not overdue %}<section class="section"><div class="notice" style="margin:0"><code>workflow:recover</code> last reported {{ recover_age }} ago. Check the scheduler.</div></section>{% endif %}

@@ -159,3 +159,5 @@ tr.late td:first-child { box-shadow: inset 3px 0 0 var(--accent) }
 .tabs .live { margin-left: auto; align-self: center; padding-bottom: 12px }
 /* The board's inline resume form sits in a table cell, without the run page's box padding. */
 td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
+
+.tag.lost { background: var(--accent); border-color: var(--accent); color: #fff }

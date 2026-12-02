@@ -17,7 +17,7 @@
 {% elif tab == "backoff" %}<td class="errtext">{{ r.error or "" }}</td>{% endif %}</tr>{% endfor %}
 </tbody></table>{% else %}<div class="empty">{% if tab == "sleeping" %}No runs are sleeping.{% elif tab == "waiting" %}No runs are waiting for a token.{% else %}No steps are waiting to retry.{% endif %}</div>{% endif %}</div>
 </section>
-{% if overdue %}<section class="section" id="overdue"><h2>Overdue <span class="count">{{ overdue|length }}</span></h2>{% set runs = overdue %}{% with read_only = true %}{% include "rows.html" %}{% endwith %}</section>{% endif %}
+{% if overdue %}<section class="section" id="overdue"><div class="row spread section-head"><h2>Overdue <span class="count">{{ overdue|length }}</span></h2>{% include "recover.html" %}</div>{% set runs = overdue %}{% with read_only = true %}{% include "rows.html" %}{% endwith %}</section>{% endif %}
 </div>
 <script>window.lensIdle=function(){return !Array.prototype.some.call(document.querySelectorAll('.resume input[name=value]'),function(i){return i.value||i===document.activeElement})}</script>
 {% endblock %}
