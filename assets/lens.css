@@ -179,3 +179,6 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 
 /* A viewer can't open Settings or act, so don't point there. */
 .viewer a[href$="/settings"], .viewer .ro-note { display: none }
+
+/* Queue health. */
+.q-healthy .dot { background: #10b981 } .q-backlog .dot { background: #f59e0b } .q-no_worker .dot { background: var(--accent) }

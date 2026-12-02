@@ -7,6 +7,7 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 ## [Unreleased]
 
 ### Added
+- **Queues** page: ready, delayed, running and failed job counts per queue, live workers (reported from a framework tick inside `queue:work`), and a "no worker" or "backlog" diagnosis, also shown in the overdue banner. Run `migrate` for the workers table; with manual wiring, register `workers::beat`.
 - Authorization gate (`WorkflowLens::authorize`, or `authorize` with a manual mount) with viewer and operator roles, `without_ip_rules`, and the operator's name in the audit log. Run `migrate` for the new column.
 
 ### Changed

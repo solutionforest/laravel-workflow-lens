@@ -12,6 +12,7 @@ use minijinja::{Environment, context};
 use crate::failures;
 use crate::metrics;
 use crate::paused;
+use crate::queues;
 use crate::rules::{Access, Action, Actor, AlertSettings, Role, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
 use crate::source::{
@@ -128,6 +129,7 @@ impl Panel {
             ("recover.html", include_str!("../templates/recover.html")),
             ("failures.html", include_str!("../templates/failures.html")),
             ("paused.html", include_str!("../templates/paused.html")),
+            ("queues.html", include_str!("../templates/queues.html")),
             ("rows.html", include_str!("../templates/rows.html")),
             (
                 "workflows.html",
@@ -209,6 +211,7 @@ impl Panel {
             ("GET" | "HEAD", ["trends"]) => self.trends(req, settings).await,
             ("GET" | "HEAD", ["metrics"]) => self.prometheus(settings).await,
             ("GET" | "HEAD", ["paused"]) => self.paused(req, settings).await,
+            ("GET" | "HEAD", ["queues"]) => self.queues().await,
             ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
             ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
             ("POST", ["recover"]) => self.recover(req, settings).await,
@@ -259,7 +262,24 @@ impl Panel {
             .as_deref()
             .and_then(|at| at.parse::<Timestamp>().ok())
             .map(|at| timeline::millis(Timestamp::now() - at));
+        // Only asked when something is overdue: it answers why.
+        let stuck: Vec<String> = if overdue.is_empty() {
+            Vec::new()
+        } else {
+            // A queue check that fails must not take the overdue banner down with it.
+            self.queue_health()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|q| match q.state {
+                    queues::State::NoWorker => Some(format!("No worker is serving `{}`.", q.queue)),
+                    queues::State::Backlog => Some(format!("`{}` is backed up.", q.queue)),
+                    queues::State::Healthy | queues::State::Unknown => None,
+                })
+                .collect()
+        };
         Ok(context! {
+            stuck => stuck.join(" "),
             overdue, lost, can_act => !settings.read_only,
             recover_age => age.map(timeline::human),
             recover_stale => age.is_some_and(|ms| ms > STALE_RECOVER_MS),
@@ -588,6 +608,20 @@ impl Panel {
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    async fn queue_health(&self) -> Result<Vec<queues::QueueHealth>, String> {
+        Ok(queues::judge(self.source.queues().await?, Timestamp::now()))
+    }
+
+    async fn queues(&self) -> Resp {
+        match self.queue_health().await {
+            Ok(rows) => self.render(
+                "queues.html",
+                context! { base => self.base(), page => "queues", queues => rows },
+            ),
             Err(e) => Resp::text(500, &e),
         }
     }

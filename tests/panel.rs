@@ -1,5 +1,6 @@
 //! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
+use laravel_workflow_lens::queues::QueueFacts;
 use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
 use laravel_workflow_lens::*;
 use std::collections::BTreeMap;
@@ -939,4 +940,60 @@ async fn ip_rules_can_be_left_to_the_gate() {
     assert_eq!(strict.handle(get("/", "8.8.8.8")).await.status, 403);
     let gated = panel().without_ip_rules();
     assert_eq!(gated.handle(get("/", "8.8.8.8")).await.status, 200);
+}
+
+/// One overdue run on a queue nobody serves.
+struct NoWorker;
+
+impl Source for NoWorker {
+    fn runs(&self, _: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn run(&self, _: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![row("late-run-1", "drip", "waiting")]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<QueueFacts>>> {
+        Box::pin(async {
+            Ok(vec![QueueFacts {
+                connection: "database".into(),
+                queue: "emails".into(),
+                workers: Some(vec![]),
+                ..QueueFacts::default()
+            }])
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_queues_page_and_the_overdue_banner_say_why_runs_are_stuck() {
+    let p = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(NoWorker),
+        Box::new(MemorySettings::default()),
+    );
+    let page = p.handle(get("/queues", "127.0.0.1")).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("No worker") && page.body.contains("emails"));
+    let banner = p.handle(get("/", "127.0.0.1")).await.body;
+    assert!(
+        banner.contains("No worker is serving `emails`."),
+        "{banner}"
+    );
+    // No queue facts: the general advice stays.
+    let general = stuck(true).handle(get("/", "127.0.0.1")).await.body;
+    assert!(general.contains("Check that a queue worker is running"));
 }

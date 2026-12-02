@@ -417,6 +417,11 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// What is known about each queue the workflows or workers use.
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<crate::queues::QueueFacts>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// When `workflow:recover` last reported success, if the app reports it.
     fn last_recover(&self) -> BoxFuture<'_, SourceResult<Option<String>>> {
         Box::pin(async { Ok(None) })

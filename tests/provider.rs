@@ -38,6 +38,7 @@ async fn one_provider_installs_routes_migrations_and_schedule() -> laravel::Resu
         for table in [
             "workflow_lens_history",
             "workflow_lens_audit",
+            "workflow_lens_workers",
             "workflow_lens_metrics",
             "workflow_lens_alerts",
         ] {

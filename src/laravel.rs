@@ -1,11 +1,12 @@
 //! Laravel Rust adapter: mounts the dashboard on the app's router and reads runs through the
 //! configured workflow `Store`, so any store works (database, memory, custom).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use jiff::{SignedDuration, Timestamp};
+use laravel::config::queue::FailedJobs;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -16,6 +17,7 @@ use crate::history;
 use crate::metrics;
 use crate::panel::{Panel, Req};
 use crate::paused;
+use crate::queues::{QueueFacts, Sizes};
 use crate::rules::{Actor, Settings};
 use crate::settings::{FileSettings, SettingsStore};
 use crate::source::{
@@ -23,6 +25,7 @@ use crate::source::{
     PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow,
     WORKFLOW_SAMPLE, WorkflowSummary,
 };
+use crate::workers;
 
 /// How the app mounts the dashboard.
 #[derive(Debug, Clone)]
@@ -385,6 +388,80 @@ async fn queue_advance(id: RunId) -> laravel::Result<bool> {
     Ok(true)
 }
 
+/// The queues unfinished runs use plus the ones workers serve, each with what the framework's
+/// queue manager can count.
+async fn queue_facts() -> laravel::Result<Vec<QueueFacts>> {
+    let mut names: BTreeSet<(String, String)> = db::table(table())
+        .select(["connection", "queue"])
+        .filter(col("status").is_in(["pending", "running", "waiting"]))
+        .distinct()
+        .limit(100)
+        .get()
+        .await?
+        .into_iter()
+        .collect();
+    let workers = workers::all().await?;
+    names.extend(
+        workers
+            .iter()
+            .flatten()
+            .map(|(connection, queue, _)| (connection.clone(), queue.clone())),
+    );
+
+    let config = laravel::config();
+    let failed = match &config.queue.failed {
+        FailedJobs::Database(failed) => {
+            let connection = match &failed.connection {
+                Some(name) => db::connection(name)?,
+                None => db::default_connection()?,
+            };
+            connection
+                .schema()
+                .has_table(failed.table.as_str())
+                .await?
+                .then_some((connection, failed.table.clone()))
+        }
+        _ => None,
+    };
+
+    let manager = laravel::queue::manager();
+    let mut facts = Vec::new();
+    for (connection, queue) in names {
+        // A queue whose backend is down or no longer configured still gets its row.
+        let sizes = manager.sizes(&connection, &queue).await.ok().flatten();
+        let failed_jobs = match &failed {
+            Some((database, table)) => Some(
+                database
+                    .table(table.as_str())
+                    .filter(
+                        col("connection").eq(connection.as_str()) & col("queue").eq(queue.as_str()),
+                    )
+                    .count()
+                    .await?,
+            ),
+            None => None,
+        };
+        facts.push(QueueFacts {
+            workers: workers.as_ref().map(|all| {
+                all.iter()
+                    .filter(|(c, q, _)| *c == connection && *q == queue)
+                    .map(|(_, _, seen)| seen.to_string())
+                    .collect()
+            }),
+            sizes: sizes.map(|s| Sizes {
+                pending: s.pending,
+                delayed: s.delayed,
+                running: s.reserved,
+                oldest: s.oldest_pending.map(|t| t.to_string()),
+            }),
+            failed_jobs,
+            connection,
+            queue,
+        });
+    }
+    Ok(facts)
+}
+
 impl Source for DbSource {
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async move {
@@ -549,6 +626,10 @@ impl Source for DbSource {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<QueueFacts>>> {
+        Box::pin(async { queue_facts().await.map_err(|e| e.to_string()) })
     }
 
     fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
@@ -872,6 +953,22 @@ mod tests {
             assert_eq!(log.len(), 3);
             assert_eq!(log[2].actor.as_deref(), Some("ops@example.com"));
             assert_eq!(ok(DbSource.last_recover().await)?, None);
+
+            // Queue facts: the app's queue for unfinished runs, and a worker's heartbeat.
+            let before = ok(DbSource.queues().await)?;
+            assert_eq!(before.len(), 1, "{before:?}");
+            assert_eq!(before[0].workers, None);
+            workers::migrate(&connection).await?;
+            let queues = vec!["default".to_owned(), "mail".to_owned()];
+            let now = Timestamp::now();
+            workers::record("w1", "database", &queues, now).await?;
+            workers::record("w1", "database", &queues, now).await?;
+            let after = ok(DbSource.queues().await)?;
+            let mail = after
+                .iter()
+                .find(|q| q.queue == "mail")
+                .expect("the worker's queue");
+            assert_eq!(mail.workers.as_ref().map(Vec::len), Some(1));
 
             // Cancel goes through the framework.
             assert!(ok(DbSource.cancel(&waiting, "test").await)?);

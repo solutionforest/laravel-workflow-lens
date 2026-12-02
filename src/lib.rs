@@ -87,12 +87,15 @@ pub mod panel;
 pub mod paused;
 #[cfg(feature = "laravel")]
 pub mod provider;
+pub mod queues;
 pub mod rules;
 pub mod settings;
 pub mod source;
 #[cfg(all(test, any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
 mod test_db;
 pub mod timeline;
+#[cfg(feature = "laravel")]
+pub mod workers;
 
 pub use panel::{Panel, Req, Resp};
 pub use rules::{Action, Actor, AlertSettings, Role, Rule, Settings};

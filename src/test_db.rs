@@ -40,6 +40,7 @@ pub(crate) async fn reset(connection: &AnyConnection) -> laravel::Result<()> {
         "workflow_lens_alerts",
         "workflow_lens_metrics",
         "workflow_lens_history",
+        "workflow_lens_workers",
         "workflow_lens_audit",
         "workflow_attributes",
         "workflow_resumes",

@@ -101,6 +101,10 @@ providers.add(WorkflowLens::new().authorize(|request| {
 - `/workflows/metrics` is for scrapers without a session: it keeps its own switch and the IP rules (with `.without_ip_rules()`, the gate guards it too).
 - Upgrading: run `migrate` to add the audit log's name column.
 
+## Queues and Workers
+
+**Queues** (`/workflows/queues`) answers why a run is not moving. For every queue it shows ready, delayed, running and failed jobs, and how many workers are alive. A queue with no worker for 60 seconds, or with a ready job older than 60 seconds, is flagged, and the overdue banner says which. Workers report from inside `queue:work` every 15 seconds; a worker blocked by synchronous code can look stopped. Counts come from Laravel Rust's queue manager, so some drivers show "—".
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

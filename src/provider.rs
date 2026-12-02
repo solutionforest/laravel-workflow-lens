@@ -23,12 +23,13 @@ use std::path::PathBuf;
 
 use laravel::config::workflow::StoreConfig;
 use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
+use laravel::foundation::{Host, ServiceProvider};
 use laravel::http::Request;
+use laravel::time::ToSpan;
 use std::sync::Arc;
 
 use crate::laravel::{Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate};
-use crate::{alerts, audit, history};
+use crate::{alerts, audit, history, workers};
 
 /// The Workflow Lens service provider. Every option has a default, so `WorkflowLens::new()` is a
 /// complete install.
@@ -160,6 +161,12 @@ impl ServiceProvider for WorkflowLens {
             .add(laravel::db::migrations!("database/migrations"));
 
         history::listen(app.events());
+
+        // Ticks run inside each `queue:work`, so a worker that stops stops reporting.
+        app.ticks()
+            .every(15.seconds(), workers::beat)
+            .immediately()
+            .when(Host::is_worker);
 
         if self.schedule_recover {
             app.schedule()
