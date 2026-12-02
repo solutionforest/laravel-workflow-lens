@@ -45,6 +45,13 @@ pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result
 }
 ```
 
+```rust
+// 2026_01_01_000004_create_workflow_lens_metrics.rs   (optional: 5-minute trend snapshots and alert cooldowns)
+pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    workflow_lens::metrics::migrate(connection).await
+}
+```
+
 Run `migrate` before deploying the listeners below.
 
 ### 3. Mount, listen, schedule
@@ -60,6 +67,9 @@ Application::configure()
             .command("workflow:recover")
             .every_five_minutes()
             .on_success(workflow_lens::audit::record_recover); // heartbeat
+        schedule
+            .call(workflow_lens::alerts::tick)
+            .every_five_minutes(); // 5-minute metric snapshots + Slack/email alerts
         schedule.command("workflow:prune").daily();
     })
     .with_routing(|routing, _| {
@@ -99,6 +109,7 @@ Check it before going live: open the Settings page from outside and confirm "You
 - **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
 - **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
 - **Paused**: Sleeping, Waiting for token (with inline Resume), and Backoff tabs, plus the overdue list. See [Paused board and overdue runs](#paused-board-and-overdue-runs).
+- **Metrics**: 5-minute throughput, failure rate, and p95 duration SVG charts, Slack/email alert notifications with cooldown, and optional Prometheus `/metrics` endpoint. See [Metrics, notifications and Prometheus](#metrics-notifications-and-prometheus).
 - **Run detail**: a time-scaled timeline of steps, sleeps and waits. See [Run timeline](#run-timeline).
 - **Actions** (Phase 2, off while read-only): **Retry** a failed run, **Cancel** an unfinished run, **Resume** a waiting token with a JSON value, plus bulk retry/cancel from the Runs list. Each asks for confirmation.
 - **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-lens.json`, no restart needed.
@@ -136,6 +147,11 @@ pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result
 schedule.command("workflow:recover").every_five_minutes()
     .on_success(workflow_lens::audit::record_recover);
 ```
+
+## Metrics, notifications and Prometheus
+- **Trend charts** (`/workflows/trends`): pure SVG charts (no JS library) showing 5-minute throughput (completed / failed / cancelled), failure rate %, and p95 elapsed duration, filterable by timeframe (`1h`, `6h`, `24h`, `7d`) and workflow. Persisted in `workflow_lens_metrics` via `workflow_lens::metrics::snapshot` (or computed on the fly from recent runs if the table is not migrated yet).
+- **Alert notifications**: `workflow_lens::alerts::tick` (or `alerts::check`) checks failure-rate spikes, overdue runs, and stale `workflow:recover` heartbeats every 5 minutes and notifies a Slack incoming webhook and/or email recipients via `laravel::http` and `laravel::mail`, with per-alert cooldowns stored in `workflow_lens_alerts`.
+- **Prometheus** (`/workflows/metrics`): opt-in (off by default, toggle in **Settings**). Serves Prometheus 0.0.4 text format (`workflow_lens_runs`, `workflow_lens_overdue_runs`, `workflow_lens_lease_lost_runs`, `workflow_lens_recover_heartbeat_age_seconds`, and per-workflow totals, success ratios, and p95 durations), still guarded by your IP rules.
 
 ## Retained run history
 
@@ -201,6 +217,8 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ![Recover overdue](docs/screenshots/21-recover-overdue.png)
 ### A run waiting for input
 ![Waiting run](docs/screenshots/5-waiting-run.png)
+### Metrics and trends
+![Metrics](docs/screenshots/22-metrics-trends.png)
 ### Settings
 ![Settings](docs/screenshots/7-settings.png)
 ### An archived run, after `workflow:prune`
@@ -227,5 +245,5 @@ CI runs them on SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
 - Listing reads the workflow tables with the query builder, because `Store::list` takes a `#[non_exhaustive]` `Filter` that code outside the framework can't construct. Run detail uses the public `workflow::find`.
 - Cross-site writes are blocked by requiring the `HX-Request` header on the settings POST.
 
-## Not yet
-Metrics, charts and notifications are Phase 7b.
+## Roadmap
+All planned phases through Phase 7b (history, timeline, paused board, failure recovery, DB matrix, metrics, alerts, Prometheus) are implemented.

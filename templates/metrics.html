@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block body %}
+<section class="head"><p class="eyebrow">Observability</p><h1>Metrics</h1>
+<p class="sub">5-minute throughput, failure rate, and p95 runtime trends across your workflows.</p></section>
+<section class="section">
+<div class="row spread" style="margin-bottom:20px">
+<nav class="tabs" style="margin-bottom:0;border-bottom:0">{% for w in windows %}<a href="{{ base }}/trends?window={{ w.key }}{% if workflow %}&amp;workflow={{ workflow|urlencode }}{% endif %}"{% if w.key == window %} class="on" aria-current="page"{% endif %}>{{ w.label }}</a>{% endfor %}</nav>
+<form method="get" action="{{ base }}/trends" class="row">
+<input type="hidden" name="window" value="{{ window }}">
+<select name="workflow" aria-label="Filter workflow" onchange="this.form.submit()">
+<option value="">All workflows</option>
+{% for name in workflows %}<option value="{{ name }}"{% if name == workflow %} selected{% endif %}>{{ name }}</option>{% endfor %}
+</select>
+</form>
+</div>
+{% if not from_snapshots %}<div class="notice">Showing live on-the-fly 5-minute buckets. Run the metrics migration and schedule <code>workflow_lens::alerts::tick</code> every 5 minutes to persist long-term snapshots.</div>{% endif %}
+<div class="facts">
+<div><span class="k">Finished runs</span><b>{{ charts.total_runs }}</b></div>
+<div><span class="k">Failure rate</span><b{% if charts.failure_rate is not none and charts.failure_rate >= 20 %} class="errtext"{% endif %}>{% if charts.failure_rate is not none %}{{ charts.failure_rate|round(1) }}%{% else %}—{% endif %}</b></div>
+<div><span class="k">Peak 5m throughput</span><b>{{ charts.peak_throughput }}</b></div>
+<div><span class="k">Peak p95 duration</span><b>{{ charts.peak_p95 or "—" }}</b></div>
+</div>
+</section>
+<section class="section">
+<div class="charts">
+<div class="chart-card">
+<div class="row spread section-head"><h2>Throughput <span class="count">5m buckets</span></h2>
+<span class="legend"><span><i style="background:#10b981"></i>Completed</span><span><i style="background:#f53003"></i>Failed</span><span><i style="background:#a3a3a3"></i>Cancelled</span></span></div>
+{% if charts.bucket_count %}{{ charts.throughput_svg|safe }}{% else %}<div class="empty">No finished runs in this window yet.</div>{% endif %}
+</div>
+<div class="chart-card">
+<div class="row spread section-head"><h2>Failure rate <span class="count">%</span></h2>
+<span class="axis">{% if charts.failure_rate is not none %}Window avg {{ charts.failure_rate|round(1) }}%{% else %}No data{% endif %}</span></div>
+{% if charts.bucket_count %}{{ charts.failure_rate_svg|safe }}{% else %}<div class="empty">No finished runs in this window yet.</div>{% endif %}
+</div>
+<div class="chart-card">
+<div class="row spread section-head"><h2>p95 duration</h2>
+<span class="axis">{% if charts.latest_p95 %}Latest {{ charts.latest_p95 }} · Peak {{ charts.peak_p95 }}{% else %}No data{% endif %}</span></div>
+{% if charts.bucket_count %}{{ charts.p95_svg|safe }}{% else %}<div class="empty">No finished runs in this window yet.</div>{% endif %}
+</div>
+</div>
+<p class="faint" style="margin:18px 0 0;font-size:14px">{% if prometheus %}Prometheus endpoint enabled at <a class="link" href="{{ base }}/metrics"><code>{{ base }}/metrics</code></a>.{% else %}Need Prometheus scraping? Enable <code>{{ base }}/metrics</code> in <a class="link" href="{{ base }}/settings">Settings</a>.{% endif %}</p>
+</section>
+{% endblock %}

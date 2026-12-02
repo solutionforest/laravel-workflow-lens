@@ -173,6 +173,26 @@ impl WorkflowStats {
     }
 }
 
+/// One 5-minute metrics bucket for a workflow (or `"*"` for all workflows).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct MetricPoint {
+    pub bucket: String,
+    pub workflow: String,
+    pub total: u64,
+    pub completed: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub p95_ms: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct MetricSeries {
+    pub points: Vec<MetricPoint>,
+    pub workflows: Vec<String>,
+    /// True when read from persisted `workflow_lens_metrics` snapshots.
+    pub from_snapshots: bool,
+}
+
 /// The Workflows page summarizes at most this many of the newest runs, so one page load stays bounded.
 pub const WORKFLOW_SAMPLE: usize = 10_000;
 
@@ -322,6 +342,29 @@ pub trait Source: Send + Sync + 'static {
     /// When `workflow:recover` last reported success, if the app reports it.
     fn last_recover(&self) -> BoxFuture<'_, SourceResult<Option<String>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// 5-minute trend buckets over the last `hours`. Sources with a snapshot table should override
+    /// this; the default aggregates the newest runs on the fly.
+    fn metrics(
+        &self,
+        workflow: Option<String>,
+        hours: u32,
+    ) -> BoxFuture<'_, SourceResult<MetricSeries>> {
+        Box::pin(async move {
+            let runs = self
+                .runs(RunQuery {
+                    limit: WORKFLOW_SAMPLE,
+                    ..RunQuery::default()
+                })
+                .await?;
+            Ok(crate::metrics::series_from_runs(
+                &runs,
+                workflow.as_deref(),
+                hours,
+                Timestamp::now(),
+            ))
+        })
     }
 
     /// The pending entries of waiting and pending runs.

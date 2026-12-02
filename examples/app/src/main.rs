@@ -145,6 +145,9 @@ fn main() -> ExitCode {
                 .command("workflow:recover")
                 .every_minute()
                 .on_success(workflow_lens::audit::record_recover);
+            schedule
+                .call(workflow_lens::alerts::tick)
+                .every_five_minutes();
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_routing(|routing, _| {
