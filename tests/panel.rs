@@ -600,8 +600,8 @@ impl Source for Recovering {
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async { Ok(vec![row("dddddddd-4", "drip", "running")]) })
     }
-    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
-        Box::pin(async { Ok(vec!["dddddddd-4".into()]) })
+    fn lease_lost(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+        Box::pin(async move { Ok(ids.into_iter().filter(|id| id == "dddddddd-4").collect()) })
     }
     fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
         Box::pin(async { Ok(true) })

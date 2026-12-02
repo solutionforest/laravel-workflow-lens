@@ -303,8 +303,9 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(false) })
     }
 
-    /// IDs of running runs whose worker lease has run out.
-    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+    /// Which of `ids` are running runs whose worker lease has run out. Callers ask about the runs
+    /// they show, so no run is missed however many have lost their lease.
+    fn lease_lost(&self, _ids: Vec<String>) -> BoxFuture<'_, SourceResult<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 

@@ -11,6 +11,8 @@ pub mod paused;
 pub mod rules;
 pub mod settings;
 pub mod source;
+#[cfg(all(test, any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
+mod test_db;
 pub mod timeline;
 
 pub use panel::{Panel, Req, Resp};
