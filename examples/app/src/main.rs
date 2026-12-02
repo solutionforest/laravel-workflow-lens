@@ -1,4 +1,4 @@
-//! A real Laravel Rust app running real workflows, with workflow-horizon mounted. See README.md.
+//! A real Laravel Rust app running real workflows, with workflow-lens mounted. See README.md.
 
 use std::process::ExitCode;
 
@@ -89,7 +89,7 @@ fn main() -> ExitCode {
             // middleware is wanted.
             routing.routes(|route| {
                 route.get("/start", start);
-                workflow_horizon::mount(route, workflow_horizon::Config::default());
+                workflow_lens::mount(route, workflow_lens::Config::default());
             });
         })
         .run()

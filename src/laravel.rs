@@ -32,7 +32,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             prefix: "/workflows".into(),
-            settings_path: "storage/app/workflow-horizon.json".into(),
+            settings_path: "storage/app/workflow-lens.json".into(),
             runs_table: "workflow_runs".into(),
             steps_table: "workflow_steps".into(),
         }
@@ -41,7 +41,7 @@ impl Default for Config {
 
 static PANEL: OnceLock<Panel> = OnceLock::new();
 
-/// Register the dashboard. Call it from the app's routes, e.g. `workflow_horizon::mount(route, Config::default())`.
+/// Register the dashboard. Call it from the app's routes, e.g. `workflow_lens::mount(route, Config::default())`.
 ///
 /// # Panics
 ///
@@ -56,7 +56,7 @@ pub fn mount(route: &mut Router, config: Config) {
     );
     assert!(
         PANEL.set(panel).is_ok(),
-        "workflow_horizon::mount was called twice"
+        "workflow_lens::mount was called twice"
     );
     route.prefix(&config.prefix).group(|route| {
         route.get("/", show);

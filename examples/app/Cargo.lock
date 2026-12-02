@@ -1072,15 +1072,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-example-app"
-version = "0.1.0"
-dependencies = [
- "laravel-rust",
- "serde",
- "workflow-horizon",
-]
-
-[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4200,7 +4191,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
-name = "workflow-horizon"
+name = "workflow-lens"
 version = "0.1.0"
 dependencies = [
  "jiff 1.1.0",
@@ -4208,6 +4199,15 @@ dependencies = [
  "minijinja",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "workflow-lens-example-app"
+version = "0.1.0"
+dependencies = [
+ "laravel-rust",
+ "serde",
+ "workflow-lens",
 ]
 
 [[package]]

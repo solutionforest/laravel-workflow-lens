@@ -255,11 +255,7 @@ impl Panel {
 
     async fn do_action(&self, action: &str, id: &str, req: &Req) -> Result<bool, String> {
         match action {
-            "cancel" => {
-                self.source
-                    .cancel(id, "cancelled from workflow-horizon")
-                    .await
-            }
+            "cancel" => self.source.cancel(id, "cancelled from workflow-lens").await,
             "retry" => self.source.retry(id).await,
             "resume" => {
                 let token = req

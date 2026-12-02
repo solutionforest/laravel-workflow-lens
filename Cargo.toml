@@ -1,8 +1,8 @@
 [package]
-name = "workflow-horizon"
+name = "workflow-lens"
 version = "0.1.0"
 edition = "2024"
-description = "Horizon-style dashboard for Laravel Rust durable workflows"
+description = "Waterline-style dashboard for Laravel Rust durable workflows"
 publish = false
 
 [features]

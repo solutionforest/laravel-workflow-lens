@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use workflow_horizon::source::{BoxFuture, RunDetail, SourceResult};
-use workflow_horizon::*;
+use workflow_lens::source::{BoxFuture, RunDetail, SourceResult};
+use workflow_lens::*;
 
 type Log = Arc<Mutex<Vec<String>>>;
 struct Fake(Vec<RunRow>, Log);

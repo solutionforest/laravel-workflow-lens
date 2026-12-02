@@ -4,7 +4,7 @@ import subprocess
 from playwright.sync_api import sync_playwright
 
 BASE = "http://127.0.0.1:8123/workflows"
-APP = "./target/debug/horizon-example-app"
+APP = "./target/debug/workflow-lens-example-app"
 OUT = "../../docs/screenshots"
 
 def artisan(*args):
