@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block body %}
+<h1>Settings</h1><p class="sub">Changes apply immediately. No restart needed.</p>
+{% if message %}<div class="notice {% if is_error %}err{% endif %}">{{ message }}</div>{% endif %}
+<form hx-post="{{ base }}/settings" hx-target="body">
+<div class="panel">
+<label class="setting"><input type="checkbox" name="enabled" value="1" {% if settings.enabled %}checked{% endif %}><span><b>Dashboard enabled</b><small>When off, only this page stays reachable.</small></span></label>
+<label class="setting"><input type="checkbox" name="read_only" value="1" {% if settings.read_only %}checked{% endif %}><span><b>Read-only</b><small>Hides and blocks retry, cancel and resume.</small></span></label>
+<div class="setting" style="display:block;border:0"><b>Access rules</b><small>One per line, first match wins: <code>allow 10.0.0.0/8</code> or <code>deny 10.0.0.5</code>. If any allow rule exists, everyone else is blocked.</small>
+<textarea name="rules" rows="6" style="margin-top:10px">{{ rules_text }}</textarea><small>Your IP is <code>{{ ip }}</code>. A change that would lock you out is refused.</small></div></div>
+<p><button class="primary">Save changes</button></p></form>
+{% endblock %}

@@ -1,0 +1,5 @@
+.env
+database.sqlite*
+storage/
+target/
+gateway-is-back

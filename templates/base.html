@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow Horizon</title>
+<script src="{{ base }}/assets/htmx.js" defer></script>
+<style>
+:root{--bg:#fafafa;--card:#fff;--line:#e5e5e5;--soft:#f5f5f5;--text:#171717;--muted:#737373;--accent:#f53003;--r:10px;
+font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text);font-size:14px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg)}a{color:inherit;text-decoration:none}
+header{background:var(--card);border-bottom:1px solid var(--line)}
+.bar{max-width:1120px;margin:auto;padding:0 24px;display:flex;gap:4px;align-items:center;height:56px}
+.brand{font-weight:600;margin-right:24px;display:flex;gap:8px;align-items:center}.brand i{width:10px;height:10px;border-radius:3px;background:var(--accent)}
+nav a{padding:7px 12px;border-radius:8px;color:var(--muted)}nav a:hover{background:var(--soft);color:var(--text)}nav a.on{background:var(--soft);color:var(--text);font-weight:500}
+main{max-width:1120px;margin:auto;padding:28px 24px 60px}
+h1{font-size:20px;margin:0 0 4px;font-weight:600}h2{font-size:14px;margin:28px 0 10px;font-weight:600}.sub{color:var(--muted);margin:0 0 20px}
+.panel,.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{padding:14px 16px;display:block}a.card:hover{border-color:#a3a3a3}.card b{display:block;font-size:28px;font-weight:600;margin-top:6px}
+.panel{overflow:auto}.empty{padding:28px;text-align:center;color:var(--muted)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}th{font-weight:500;color:var(--muted);font-size:12px;background:var(--bg)}tbody tr:hover{background:var(--bg)}
+.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}.muted{color:var(--muted)}.errtext{color:#b91c1c}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:12px;background:var(--card);white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#a3a3a3;display:inline-block}
+.s-completed .dot{background:#10b981}.s-failed .dot{background:#ef4444}.s-waiting .dot{background:#f59e0b}.s-running .dot{background:#3b82f6}.s-pending .dot{background:#8b5cf6}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}.tabs a{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 12px;color:var(--muted)}.tabs a.on{border-color:var(--text);color:var(--text)}
+input,textarea,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--card)}
+textarea{width:100%;font-family:ui-monospace,monospace;font-size:13px}
+button{font:inherit;padding:7px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}button:hover{background:var(--soft)}
+button.primary{background:var(--text);border-color:var(--text);color:#fff}button.danger{color:#b91c1c;border-color:#fecaca}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.spread{justify-content:space-between}
+.notice{border:1px solid #fde68a;background:#fffbeb;border-radius:var(--r);padding:10px 14px;margin-bottom:14px}.notice.err{border-color:#fecaca;background:#fef2f2}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.facts div{padding:12px 16px;border-right:1px solid var(--line)}.facts span{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
+.step{display:flex;gap:14px;padding:14px 16px;border-bottom:1px solid var(--line)}.step:last-child{border-bottom:0}.step>.dot{margin-top:5px;flex:none}.step>.pill{align-self:flex-start}.step .body{flex:1;min-width:0}
+pre{background:var(--bg);border:1px solid var(--line);padding:8px 10px;border-radius:8px;overflow:auto;max-height:200px;margin:8px 0 0;font-size:12px}
+.setting{display:flex;gap:12px;padding:16px;border-bottom:1px solid var(--line)}.setting small{display:block;color:var(--muted)}
+</style></head><body>
+<header><div class="bar"><span class="brand"><i></i>Workflow Horizon</span><nav>
+<a href="{{ base }}/" {% if page=="dashboard" %}class="on"{% endif %}>Dashboard</a>
+<a href="{{ base }}/runs" {% if page=="runs" %}class="on"{% endif %}>Runs</a>
+<a href="{{ base }}/settings" {% if page=="settings" %}class="on"{% endif %}>Settings</a></nav></div></header>
+<main>{% block body %}{% endblock %}</main></body></html>

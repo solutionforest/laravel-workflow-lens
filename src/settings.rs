@@ -1,0 +1,47 @@
+use crate::rules::Settings;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Where the panel's settings live between restarts.
+pub trait SettingsStore: Send + Sync + 'static {
+    fn load(&self) -> Settings;
+    fn save(&self, settings: &Settings) -> Result<(), String>;
+}
+
+/// JSON file, e.g. `storage/app/workflow-horizon.json`. A missing or broken file loads defaults.
+pub struct FileSettings(pub PathBuf);
+
+impl SettingsStore for FileSettings {
+    fn load(&self) -> Settings {
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    fn save(&self, settings: &Settings) -> Result<(), String> {
+        if let Some(dir) = self.0.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let tmp = self.0.with_extension("tmp");
+        std::fs::write(
+            &tmp,
+            serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// For tests and apps that keep settings in code.
+#[derive(Default)]
+pub struct MemorySettings(pub Mutex<Option<Settings>>);
+
+impl SettingsStore for MemorySettings {
+    fn load(&self) -> Settings {
+        self.0.lock().unwrap().clone().unwrap_or_default()
+    }
+    fn save(&self, s: &Settings) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(s.clone());
+        Ok(())
+    }
+}

@@ -1,0 +1,6 @@
+<div class="panel">{% if runs %}<table><thead><tr>{% if not read_only %}<th></th>{% endif %}<th>Workflow</th><th>Status</th><th>Started (UTC)</th><th>Error</th></tr></thead><tbody>
+{% for r in runs %}<tr>{% if not read_only %}<td><input type="checkbox" class="wf-sel" value="{{ r.id }}" aria-label="select run"></td>{% endif %}
+<td><a href="{{ base }}/runs/{{ r.id }}"><b>{{ r.workflow }}</b><br><span class="mono muted">…{{ r.id[-8:] }}</span></a></td>
+<td><span class="pill s-{{ r.status }}"><span class="dot"></span>{{ r.status }}</span></td>
+<td class="muted">{{ r.created_at[:19]|replace("T", " ") }}</td><td class="errtext">{{ r.error or "" }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<div class="empty">No runs.</div>{% endif %}</div>

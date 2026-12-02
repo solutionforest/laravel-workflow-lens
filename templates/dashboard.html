@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block body %}
+<h1>Dashboard</h1><p class="sub">The health of your durable workflows. Updates every 3 seconds.</p>
+{% if paused %}<div class="notice">Dashboard is paused. Re-enable it in Settings.</div>{% endif %}
+<div hx-get="{{ base }}/partials/stats" hx-trigger="every 3s" hx-swap="innerHTML">{% include "stats.html" %}</div>
+{% endblock %}

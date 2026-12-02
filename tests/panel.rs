@@ -1,0 +1,365 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use workflow_horizon::source::{BoxFuture, RunDetail, SourceResult};
+use workflow_horizon::*;
+
+type Log = Arc<Mutex<Vec<String>>>;
+struct Fake(Vec<RunRow>, Log);
+
+fn row(id: &str, wf: &str, status: &str) -> RunRow {
+    RunRow {
+        id: id.into(),
+        workflow: wf.into(),
+        status: status.into(),
+        error: (status == "failed").then(|| "boom <b>".into()),
+        wake_at: None,
+        created_at: "2026-12-02T03:00:00Z".into(),
+        finished_at: None,
+        waiting_for: if status == "waiting" {
+            vec!["approve".into()]
+        } else {
+            vec![]
+        },
+    }
+}
+
+impl Source for Fake {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        let out = self
+            .0
+            .iter()
+            .filter(|r| {
+                q.status.as_ref().is_none_or(|s| &r.status == s)
+                    && q.workflow.as_ref().is_none_or(|w| &r.workflow == w)
+            })
+            .take(q.limit)
+            .cloned()
+            .collect();
+        Box::pin(async move { Ok(out) })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let step = StepRow {
+            kind: "step".into(),
+            name: "charge".into(),
+            status: "failed".into(),
+            tries: 3,
+            output: None,
+            error: Some("declined".into()),
+            wake_at: None,
+        };
+        let found = self
+            .0
+            .iter()
+            .find(|r| r.id == id)
+            .cloned()
+            .map(|r| (r, vec![step]));
+        Box::pin(async move { Ok(found) })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, id: &str, _reason: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        self.1.lock().unwrap().push(format!("cancel {id}"));
+        Box::pin(async { Ok(true) })
+    }
+    fn retry(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let ok = self.0.iter().any(|r| r.id == id && r.status == "failed");
+        if ok {
+            self.1.lock().unwrap().push(format!("retry {id}"));
+        }
+        Box::pin(async move { Ok(ok) })
+    }
+    fn resume(&self, token: &str, json: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        self.1
+            .lock()
+            .unwrap()
+            .push(format!("resume {token} {json}"));
+        Box::pin(async { Ok(true) })
+    }
+}
+
+fn runs() -> Vec<RunRow> {
+    vec![
+        row("aaaaaaaa-1", "order", "completed"),
+        row("bbbbbbbb-2", "order", "failed"),
+        row("cccccccc-3", "email", "waiting"),
+    ]
+}
+
+fn panel() -> Panel {
+    Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Fake(runs(), Log::default())),
+        Box::new(MemorySettings::default()),
+    )
+}
+
+/// A panel with read-only off, plus the log of actions the source received.
+fn writable() -> (Panel, Log) {
+    let log = Log::default();
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            read_only: false,
+            ..Settings::default()
+        })
+        .unwrap();
+    (
+        Panel::new(
+            "/workflows",
+            "workflow_runs",
+            "workflow_steps",
+            Arc::new(Fake(runs(), log.clone())),
+            Box::new(store),
+        ),
+        log,
+    )
+}
+
+fn act(path: &str, form: &[(&str, &str)], htmx: bool) -> Req {
+    Req {
+        method: "POST".into(),
+        path: path.into(),
+        query: BTreeMap::new(),
+        form: form
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        ip: "127.0.0.1".parse().unwrap(),
+        htmx,
+    }
+}
+
+fn get(path: &str, ip: &str) -> Req {
+    Req {
+        method: "GET".into(),
+        path: path.into(),
+        query: BTreeMap::new(),
+        form: BTreeMap::new(),
+        ip: ip.parse().unwrap(),
+        htmx: false,
+    }
+}
+
+#[tokio::test]
+async fn dashboard_shows_counts_for_allowed_ip() {
+    let r = panel().handle(get("/", "127.0.0.1")).await;
+    assert_eq!(r.status, 200);
+    assert!(
+        r.body.contains("completed") && r.body.contains("/workflows/runs"),
+        "{}",
+        r.body
+    );
+}
+
+#[tokio::test]
+async fn blocked_ip_gets_403() {
+    assert_eq!(panel().handle(get("/", "8.8.8.8")).await.status, 403);
+}
+
+#[tokio::test]
+async fn runs_filter_by_status_and_escape_errors() {
+    let mut req = get("/runs/rows", "127.0.0.1");
+    req.query.insert("status".into(), "failed".into());
+    let r = panel().handle(req).await;
+    assert!(r.body.contains("bbbbbbbb") && !r.body.contains("aaaaaaaa"));
+    assert!(
+        r.body.contains("boom &lt;b&gt;"),
+        "error text must be escaped: {}",
+        r.body
+    );
+}
+
+#[tokio::test]
+async fn run_detail_shows_timeline_and_404s_unknown() {
+    let p = panel();
+    let r = p.handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await;
+    assert!(r.body.contains("charge") && r.body.contains("declined"));
+    assert_eq!(p.handle(get("/runs/nope", "127.0.0.1")).await.status, 404);
+}
+
+fn post(rules: &str, enabled: bool, htmx: bool, ip: &str) -> Req {
+    let mut form = BTreeMap::new();
+    form.insert("rules".into(), rules.into());
+    if enabled {
+        form.insert("enabled".into(), "1".into());
+    }
+    Req {
+        method: "POST".into(),
+        path: "/settings".into(),
+        query: BTreeMap::new(),
+        form,
+        ip: ip.parse().unwrap(),
+        htmx,
+    }
+}
+
+#[tokio::test]
+async fn settings_save_requires_htmx_header() {
+    assert_eq!(
+        panel()
+            .handle(post("allow 127.0.0.1", true, false, "127.0.0.1"))
+            .await
+            .status,
+        403
+    );
+}
+
+#[tokio::test]
+async fn settings_refuses_self_lockout_and_bad_rules() {
+    let p = panel();
+    let r = p
+        .handle(post("allow 10.0.0.0/8", true, true, "127.0.0.1"))
+        .await;
+    assert!(r.body.contains("block your own IP"));
+    assert!(
+        p.settings().rules.iter().any(|r| r.cidr == "127.0.0.1/32"),
+        "unchanged"
+    );
+    let r = p
+        .handle(post("allow not-an-ip", true, true, "127.0.0.1"))
+        .await;
+    assert!(r.body.contains("not an IP"));
+}
+
+#[tokio::test]
+async fn disabling_pauses_dashboard_but_settings_stay_reachable() {
+    let p = panel();
+    let r = p
+        .handle(post("allow 127.0.0.1", false, true, "127.0.0.1"))
+        .await;
+    assert!(r.body.contains("Saved."));
+    assert_eq!(p.handle(get("/", "127.0.0.1")).await.status, 404);
+    assert_eq!(p.handle(get("/settings", "127.0.0.1")).await.status, 200);
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert_eq!(p.handle(get("/", "127.0.0.1")).await.status, 200);
+}
+
+#[tokio::test]
+async fn new_rule_takes_effect_immediately() {
+    let p = panel();
+    p.handle(post(
+        "allow 127.0.0.1\nallow 10.0.0.0/8",
+        true,
+        true,
+        "127.0.0.1",
+    ))
+    .await;
+    assert_eq!(p.handle(get("/", "10.2.2.2")).await.status, 200);
+}
+
+#[tokio::test]
+async fn actions_are_refused_in_read_only_mode_and_without_htmx() {
+    let p = panel();
+    assert_eq!(
+        p.handle(act("/runs/bbbbbbbb-2/retry", &[], true))
+            .await
+            .status,
+        403
+    );
+    let (p, log) = writable();
+    assert_eq!(
+        p.handle(act("/runs/bbbbbbbb-2/retry", &[], false))
+            .await
+            .status,
+        403
+    );
+    assert!(log.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retry_and_cancel_reach_the_source() {
+    let (p, log) = writable();
+    let r = p.handle(act("/runs/bbbbbbbb-2/retry", &[], true)).await;
+    assert!(r.body.contains("retry: done"), "{}", r.body);
+    let r = p.handle(act("/runs/aaaaaaaa-1/retry", &[], true)).await;
+    assert!(r.body.contains("not applicable"));
+    p.handle(act("/runs/cccccccc-3/cancel", &[], true)).await;
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["retry bbbbbbbb-2", "cancel cccccccc-3"]
+    );
+}
+
+#[tokio::test]
+async fn resume_validates_token_and_json() {
+    let (p, log) = writable();
+    let r = p
+        .handle(act(
+            "/runs/cccccccc-3/resume",
+            &[("token", "approve"), ("value", "{bad")],
+            true,
+        ))
+        .await;
+    assert!(r.body.contains("valid JSON"));
+    let r = p
+        .handle(act(
+            "/runs/cccccccc-3/resume",
+            &[("token", ""), ("value", "true")],
+            true,
+        ))
+        .await;
+    assert!(r.body.contains("token is required"));
+    p.handle(act(
+        "/runs/cccccccc-3/resume",
+        &[("token", "approve"), ("value", "true")],
+        true,
+    ))
+    .await;
+    assert_eq!(*log.lock().unwrap(), vec!["resume approve true"]);
+}
+
+#[tokio::test]
+async fn bulk_applies_to_each_id_and_reports_counts() {
+    let (p, log) = writable();
+    let r = p
+        .handle(act(
+            "/runs/bulk",
+            &[("action", "retry"), ("ids", "bbbbbbbb-2,aaaaaaaa-1")],
+            true,
+        ))
+        .await;
+    assert!(r.body.contains("retry: 1 done, 1 skipped"), "{}", r.body);
+    assert_eq!(*log.lock().unwrap(), vec!["retry bbbbbbbb-2"]);
+    assert_eq!(
+        p.handle(act(
+            "/runs/bulk",
+            &[("action", "resume"), ("ids", "x")],
+            true
+        ))
+        .await
+        .status,
+        400
+    );
+}
+
+#[tokio::test]
+async fn detail_shows_buttons_only_when_writable() {
+    let ro = panel().handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await;
+    assert!(ro.body.contains("Read-only mode") && !ro.body.contains(">Retry<"));
+    let (p, _) = writable();
+    assert!(
+        p.handle(get("/runs/bbbbbbbb-2", "127.0.0.1"))
+            .await
+            .body
+            .contains(">Retry<")
+    );
+    assert!(
+        p.handle(get("/runs/cccccccc-3", "127.0.0.1"))
+            .await
+            .body
+            .contains("name=\"token\"")
+    );
+}
+
+#[tokio::test]
+async fn runs_page_renders_with_filters() {
+    let mut req = get("/runs", "127.0.0.1");
+    req.query.insert("workflow".into(), "a&b".into());
+    let r = panel().handle(req).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("workflow=a%26b"));
+}
