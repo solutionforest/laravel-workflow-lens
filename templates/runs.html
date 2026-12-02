@@ -2,5 +2,12 @@
 <form method="get" action="{{ base }}/runs" style="margin-bottom:1rem">
 <select name="status"><option value="">any status</option>{% for s in statuses %}<option {% if s==status %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
 <input name="workflow" value="{{ workflow }}" placeholder="workflow name"><button>Filter</button></form>
-<div hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&workflow={{ workflow|urlencode }}" hx-trigger="every 3s" hx-swap="innerHTML">{% include "rows.html" %}</div>
+{% if note %}<div class="notice">{{ note }}</div>{% endif %}
+{% if not read_only %}<div class="actions">Selected runs:
+<button onclick="return wfBulk('retry')">Retry</button> <button class="danger" onclick="return wfBulk('cancel')">Cancel</button>
+<form id="wf-bulk" hx-post="{{ base }}/runs/bulk" hx-target="body" hx-confirm="Apply to all selected runs?" style="display:none">
+<input name="action" id="wf-action"><input name="ids" id="wf-ids"><input name="status" value="{{ status }}"><input name="workflow" value="{{ workflow }}"></form></div>
+<script>function wfBulk(a){var ids=[].map.call(document.querySelectorAll('.wf-sel:checked'),function(c){return c.value}).join(',');if(!ids){return false}
+document.getElementById('wf-action').value=a;document.getElementById('wf-ids').value=ids;htmx.trigger('#wf-bulk','submit');return false}</script>{% endif %}
+<div hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&workflow={{ workflow|urlencode }}" hx-trigger="every 3s [!document.querySelector('.wf-sel:checked')]" hx-swap="innerHTML">{% include "rows.html" %}</div>
 {% endblock %}

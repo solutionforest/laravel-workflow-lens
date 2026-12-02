@@ -26,6 +26,9 @@ pub struct RunRow {
     pub wake_at: Option<String>,
     pub created_at: String,
     pub finished_at: Option<String>,
+    /// Tokens the run is waiting on (detail view only).
+    #[serde(default)]
+    pub waiting_for: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -52,4 +55,10 @@ pub trait Source: Send + Sync + 'static {
     fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>>;
     /// Runs that should have woken or whose lease expired.
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
+    /// Cancel an unfinished run. `Ok(false)`: it was not cancellable.
+    fn cancel(&self, id: &str, reason: &str) -> BoxFuture<'_, SourceResult<bool>>;
+    /// Put a failed run back in line to continue from the failed step. `Ok(false)`: it had not failed.
+    fn retry(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>>;
+    /// Give a waiting token a JSON value. `Ok(false)`: no run waits on the token.
+    fn resume(&self, token: &str, json: &str) -> BoxFuture<'_, SourceResult<bool>>;
 }

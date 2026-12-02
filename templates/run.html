@@ -2,7 +2,16 @@
 <p><a href="{{ base }}/runs">&larr; Runs</a></p>
 <h2>{{ run.workflow }} <span class="badge s-{{ run.status }}">{{ run.status }}</span></h2>
 <p>{{ run.id }}<br>Created {{ run.created_at }}{% if run.finished_at %} · finished {{ run.finished_at }}{% endif %}{% if run.wake_at %} · wakes {{ run.wake_at }}{% endif %}</p>
+{% if note %}<div class="notice">{{ note }}</div>{% endif %}
 {% if run.error %}<div class="notice err">{{ run.error }}</div>{% endif %}
+{% if read_only %}<p><small>Read-only mode: actions are disabled. Change it in Settings.</small></p>
+{% else %}<div class="actions">
+{% if run.status == "failed" %}<button hx-post="{{ base }}/runs/{{ run.id }}/retry" hx-target="body" hx-confirm="Retry this run from the failed step?">Retry</button>{% endif %}
+{% if run.status in ["pending","running","waiting"] %}<button class="danger" hx-post="{{ base }}/runs/{{ run.id }}/cancel" hx-target="body" hx-confirm="Cancel this run?">Cancel</button>{% endif %}
+{% for token in run.waiting_for %}<form hx-post="{{ base }}/runs/{{ run.id }}/resume" hx-target="body" hx-confirm="Resume the wait?">
+<input type="hidden" name="token" value="{{ token }}"> Waiting on <code>{{ token }}</code>
+<input name="value" placeholder='JSON value, e.g. true' size="24"><button>Resume</button></form>{% endfor %}
+</div>{% endif %}
 <h3>Timeline</h3>
 <table><tr><th>Kind</th><th>Name</th><th>Status</th><th>Tries</th><th>Output / error</th></tr>
 {% for s in steps %}<tr><td>{{ s.kind }}</td><td>{{ s.name }}</td><td class="s-{{ s.status }}">{{ s.status }}</td><td>{{ s.tries }}</td><td>{{ s.error or s.output or "" }}</td></tr>

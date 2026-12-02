@@ -22,6 +22,8 @@ pub struct Config {
     pub prefix: String,
     /// Where the settings panel saves changes.
     pub settings_path: PathBuf,
+    /// The workflow steps table, `workflow_steps` unless renamed.
+    pub steps_table: String,
     /// The workflow runs table, `workflow_runs` unless the app's workflow config renames it.
     pub runs_table: String,
 }
@@ -32,6 +34,7 @@ impl Default for Config {
             prefix: "/workflows".into(),
             settings_path: "storage/app/workflow-horizon.json".into(),
             runs_table: "workflow_runs".into(),
+            steps_table: "workflow_steps".into(),
         }
     }
 }
@@ -47,6 +50,7 @@ pub fn mount(route: &mut Router, config: Config) {
     let panel = Panel::new(
         &config.prefix,
         &config.runs_table,
+        &config.steps_table,
         Arc::new(DbSource),
         Box::new(FileSettings(config.settings_path)),
     );
@@ -62,10 +66,16 @@ pub fn mount(route: &mut Router, config: Config) {
 }
 
 #[laravel::input]
-struct SettingsForm {
+struct PostForm {
     enabled: Option<String>,
     read_only: Option<String>,
     rules: Option<String>,
+    token: Option<String>,
+    value: Option<String>,
+    action: Option<String>,
+    ids: Option<String>,
+    status: Option<String>,
+    workflow: Option<String>,
 }
 
 async fn show(request: Request) -> laravel::Result<Response> {
@@ -73,18 +83,28 @@ async fn show(request: Request) -> laravel::Result<Response> {
 }
 
 async fn save(mut request: Request) -> laravel::Result<Response> {
-    let form = {
-        request.load_input().await?;
-        request.parse::<SettingsForm>()?
-    };
+    request.load_input().await?;
+    let form = request.parse::<PostForm>()?;
     let mut fields = BTreeMap::new();
-    if let Some(v) = form.enabled {
-        fields.insert("enabled".into(), v);
+    for (name, value) in [
+        ("enabled", form.enabled),
+        ("read_only", form.read_only),
+        ("rules", form.rules),
+        ("token", form.token),
+        ("value", form.value),
+        ("action", form.action),
+        ("ids", form.ids),
+        ("status", form.status),
+        ("workflow", form.workflow),
+    ] {
+        if let Some(value) = value {
+            fields.insert(name.to_owned(), value);
+        }
     }
-    if let Some(v) = form.read_only {
-        fields.insert("read_only".into(), v);
+    // The settings form always sends `rules`; an empty box means "no rules".
+    if request.path().ends_with("/settings") {
+        fields.entry("rules".to_owned()).or_default();
     }
-    fields.insert("rules".into(), form.rules.unwrap_or_default());
     respond(&request, fields).await
 }
 
@@ -175,6 +195,10 @@ fn table() -> &'static str {
     PANEL.get().map_or("workflow_runs", |p| p.runs_table())
 }
 
+fn steps_table() -> &'static str {
+    PANEL.get().map_or("workflow_steps", |p| p.steps_table())
+}
+
 fn row((id, workflow, status, error, wake_at, created_at, finished_at): RunTuple) -> RunRow {
     RunRow {
         id,
@@ -184,6 +208,7 @@ fn row((id, workflow, status, error, wake_at, created_at, finished_at): RunTuple
         wake_at: wake_at.map(|t| t.to_string()),
         created_at: created_at.to_string(),
         finished_at: finished_at.map(|t| t.to_string()),
+        waiting_for: Vec::new(),
     }
 }
 
@@ -231,6 +256,7 @@ impl Source for DbSource {
                 wake_at: text(&json, "wake_at"),
                 created_at: text(&json, "created_at").unwrap_or_default(),
                 finished_at: text(&json, "finished_at"),
+                waiting_for: info.waiting_for().map(str::to_owned).collect(),
             };
             let steps = json["steps"]
                 .as_array()
@@ -269,6 +295,65 @@ impl Source for DbSource {
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(rows.into_iter().map(row).collect())
+        })
+    }
+
+    fn cancel(&self, id: &str, reason: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let id = id.parse::<RunId>();
+        let reason = reason.to_owned();
+        Box::pin(async move {
+            let Ok(id) = id else { return Ok(false) };
+            workflow::cancel(id)
+                .reason(reason)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// The framework's `Store::retry` is not public, so this makes the same two writes it makes:
+    /// the failed run goes back to `pending` with a wake time of now, and its failed steps are
+    /// deleted. The queue job is not dispatched here (that is private too); the app's
+    /// `workflow:recover` picks the run up as overdue, so schedule that command.
+    fn retry(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let id = id.parse::<RunId>();
+        Box::pin(async move {
+            let Ok(id) = id else { return Ok(false) };
+            let key = id.to_string();
+            let retried = db::table(table())
+                .filter(
+                    col("id").eq(key.clone())
+                        & col("status").eq("failed")
+                        & col("purge_data").eq(false),
+                )
+                .update(db::values! {
+                    status: "pending",
+                    error: None::<String>,
+                    wake_at: Timestamp::now(),
+                    finished_at: None::<Timestamp>,
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            if retried == 0 {
+                return Ok(false);
+            }
+            db::table(steps_table())
+                .filter(col("run_id").eq(key) & col("status").eq("failed"))
+                .delete()
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(true)
+        })
+    }
+
+    fn resume(&self, token: &str, json: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let token = token.to_owned();
+        let value = serde_json::from_str::<serde_json::Value>(json);
+        Box::pin(async move {
+            let value = value.map_err(|e| e.to_string())?;
+            let resumed = workflow::resume(workflow::Token::<serde_json::Value>::new(token), value)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(!matches!(resumed, workflow::Resumed::NotFound))
         })
     }
 }

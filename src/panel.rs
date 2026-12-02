@@ -53,6 +53,7 @@ impl Resp {
 pub struct Panel {
     base: String,
     runs_table: String,
+    steps_table: String,
     source: Arc<dyn Source>,
     store: Box<dyn SettingsStore>,
     settings: RwLock<Settings>,
@@ -64,6 +65,7 @@ impl Panel {
     pub fn new(
         base: &str,
         runs_table: &str,
+        steps_table: &str,
         source: Arc<dyn Source>,
         store: Box<dyn SettingsStore>,
     ) -> Self {
@@ -87,6 +89,7 @@ impl Panel {
         Self {
             base: base.trim_end_matches('/').to_owned(),
             runs_table: runs_table.to_owned(),
+            steps_table: steps_table.to_owned(),
             source,
             store,
             settings,
@@ -116,11 +119,13 @@ impl Panel {
         match (req.method.as_str(), segments.as_slice()) {
             ("GET" | "HEAD", []) => self.dashboard(&settings).await,
             ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial().await,
-            ("GET" | "HEAD", ["runs"]) => self.runs(&req, false).await,
-            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true).await,
-            ("GET" | "HEAD", ["runs", id]) => self.run(id).await,
+            ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
+            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
+            ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
             ("GET" | "HEAD", ["settings"]) => self.settings_page(&req, &settings, None),
             ("POST", ["settings"]) => self.save_settings(&req, &settings),
+            ("POST", ["runs", "bulk"]) => self.bulk(&req, &settings).await,
+            ("POST", ["runs", id, action]) => self.act(&req, &settings, id, action).await,
             ("GET" | "HEAD", ["assets", "htmx.js"]) => Resp {
                 status: 200,
                 content_type: "text/javascript; charset=utf-8",
@@ -155,7 +160,7 @@ impl Panel {
     async fn dashboard(&self, settings: &Settings) -> Resp {
         match self.counts().await {
             Ok((stats, overdue)) => self.render("dashboard.html", context! {
-                base => self.base(), page => "dashboard", stats, overdue, sample => SAMPLE, paused => !settings.enabled,
+                base => self.base(), page => "dashboard", stats, overdue, sample => SAMPLE, paused => !settings.enabled, read_only => true,
             }),
             Err(e) => Resp::text(500, &e),
         }
@@ -165,13 +170,30 @@ impl Panel {
         match self.counts().await {
             Ok((stats, overdue)) => self.render(
                 "stats.html",
-                context! { base => self.base(), stats, overdue, sample => SAMPLE },
+                context! { base => self.base(), stats, overdue, sample => SAMPLE, read_only => true },
             ),
             Err(e) => Resp::text(500, &e),
         }
     }
 
-    async fn runs(&self, req: &Req, rows_only: bool) -> Resp {
+    async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
+        let mut req = req.clone();
+        req.query = req
+            .form
+            .iter()
+            .filter(|(k, _)| ["status", "workflow"].contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        self.runs(&req, false, note, settings).await
+    }
+
+    async fn runs(
+        &self,
+        req: &Req,
+        rows_only: bool,
+        note: Option<String>,
+        settings: &Settings,
+    ) -> Resp {
         let status = req
             .query
             .get("status")
@@ -188,6 +210,7 @@ impl Panel {
                 let ctx = context! {
                     base => self.base(), page => "runs", runs, statuses => STATUSES,
                     status => status.unwrap_or_default(), workflow => workflow.unwrap_or_default(),
+                    note, read_only => settings.read_only,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
@@ -195,15 +218,110 @@ impl Panel {
         }
     }
 
-    async fn run(&self, id: &str) -> Resp {
+    async fn run(&self, id: &str, settings: &Settings) -> Resp {
+        self.run_page(id, None, settings).await
+    }
+
+    async fn run_page(&self, id: &str, note: Option<String>, settings: &Settings) -> Resp {
         match self.source.run(id).await {
             Ok(Some((run, steps))) => self.render(
                 "run.html",
-                context! { base => self.base(), page => "runs", run, steps },
+                context! { base => self.base(), page => "runs", run, steps, note, read_only => settings.read_only },
             ),
             Ok(None) => Resp::text(404, "Not Found"),
             Err(e) => Resp::text(500, &e),
         }
+    }
+
+    /// Why an action is refused, if it is: read-only mode, or no `HX-Request` header (CSRF).
+    fn refuse(&self, req: &Req, settings: &Settings) -> Option<Resp> {
+        if !req.htmx {
+            return Some(Resp::text(403, "Forbidden"));
+        }
+        settings.read_only.then(|| {
+            Resp::text(
+                403,
+                "Read-only mode: turn it off in Settings to run actions.",
+            )
+        })
+    }
+
+    async fn do_action(&self, action: &str, id: &str, req: &Req) -> Result<bool, String> {
+        match action {
+            "cancel" => {
+                self.source
+                    .cancel(id, "cancelled from workflow-horizon")
+                    .await
+            }
+            "retry" => self.source.retry(id).await,
+            "resume" => {
+                let token = req
+                    .form
+                    .get("token")
+                    .map(String::as_str)
+                    .unwrap_or_default()
+                    .trim();
+                let value = req
+                    .form
+                    .get("value")
+                    .map(String::as_str)
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or("null");
+                if token.is_empty() {
+                    return Err("a token is required".into());
+                }
+                if serde_json::from_str::<serde_json::Value>(value).is_err() {
+                    return Err("the value must be valid JSON, e.g. true or \"approved\"".into());
+                }
+                self.source.resume(token, value).await
+            }
+            _ => Err(format!("unknown action `{action}`")),
+        }
+    }
+
+    async fn act(&self, req: &Req, settings: &Settings, id: &str, action: &str) -> Resp {
+        if let Some(refused) = self.refuse(req, settings) {
+            return refused;
+        }
+        let note = match self.do_action(action, id, req).await {
+            Ok(true) => format!("{action}: done"),
+            Ok(false) => format!("{action}: not applicable to this run"),
+            Err(e) => format!("{action}: {e}"),
+        };
+        self.run_page(id, Some(note), settings).await
+    }
+
+    async fn bulk(&self, req: &Req, settings: &Settings) -> Resp {
+        if let Some(refused) = self.refuse(req, settings) {
+            return refused;
+        }
+        let action = req
+            .form
+            .get("action")
+            .map(String::as_str)
+            .unwrap_or_default();
+        if !["cancel", "retry"].contains(&action) {
+            return Resp::text(400, "bulk supports cancel and retry");
+        }
+        let ids: Vec<&str> = req
+            .form
+            .get("ids")
+            .map(String::as_str)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .take(200)
+            .collect();
+        let (mut done, mut skipped) = (0, 0);
+        for id in &ids {
+            match self.do_action(action, id, req).await {
+                Ok(true) => done += 1,
+                _ => skipped += 1,
+            }
+        }
+        let note = format!("{action}: {done} done, {skipped} skipped");
+        self.runs_with_note(req, Some(note), settings).await
     }
 
     fn settings_page(&self, req: &Req, settings: &Settings, message: Option<(&str, bool)>) -> Resp {
@@ -286,6 +404,10 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
 
 impl Panel {
     /// The mount prefix as template-safe text. It comes from developer config, never from a request.
+    pub fn steps_table(&self) -> &str {
+        &self.steps_table
+    }
+
     pub fn runs_table(&self) -> &str {
         &self.runs_table
     }
