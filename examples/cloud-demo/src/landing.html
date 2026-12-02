@@ -312,6 +312,9 @@
     .flow-steps li[aria-current="step"] .n { color: #1b1b19; background: #ff956b; border-color: #ff956b; }
     .flow-live { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; color: #e3dcd4; }
     .flow-live a { color: #ffb79b; }
+    .flow-credit { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid #2e2b27; font-size: .75rem; color: #9c9489; text-align: right; }
+    .flow-credit a { color: #ffb79b; text-decoration: none; border-bottom: 1px solid #ffb79b55; }
+    .flow-credit a:hover { color: #fff; border-bottom-color: #fff; }
     @media (max-width: 760px) {
       .flow-side { grid-template-columns: 1fr; grid-template-areas: "eyebrow" "title" "text" "controls" "steps" "live"; grid-template-rows: none; }
       .flow-canvas { height: 300px; }
@@ -395,6 +398,10 @@
               </div>
             </aside>
           </div>
+          <p class="flow-credit">
+            3D flowchart explainer inspired by
+            <a href="https://flow-explainer.laravel.cloud/" target="_blank" rel="noopener noreferrer">flow-explainer.laravel.cloud</a>
+          </p>
         </section>
 
         <div class="feed">
