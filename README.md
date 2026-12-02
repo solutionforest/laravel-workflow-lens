@@ -11,7 +11,7 @@ Needs `laravel-rust` 0.1.4 with the **database** workflow store on the default d
 Enable the feature that matches your database. The repository is private, so Cargo needs your GitHub credentials (`CARGO_NET_GIT_FETCH_WITH_CLI=true` uses your `git` setup).
 
 ```toml
-workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", tag = "v0.1.0", features = ["sqlite"] } # or "mysql" (also for MariaDB) / "postgres"
+workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", tag = "v0.2.0", features = ["sqlite"] } # or "mysql" (also for MariaDB) / "postgres"
 ```
 
 | Database | Feature | `DATABASE_URL` starts with |
