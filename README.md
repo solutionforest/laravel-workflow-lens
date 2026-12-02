@@ -1,12 +1,12 @@
-# workflow-horizon
+# workflow-lens
 
-A Horizon-style dashboard for [Laravel Rust](https://github.com/laravel/rust) durable workflows (`laravel-rust` 0.1.4).
+A Waterline-style dashboard for [Laravel Rust](https://github.com/laravel/rust) durable workflows (`laravel-rust` 0.1.4).
 A library: add it to your app, mount it, and open `/workflows`. Stack: minijinja templates + htmx, embedded in the crate, so no frontend build.
 
 ## Install
 
 ```toml
-workflow-horizon = { git = "https://github.com/solutionforest/workflow-horizon", features = ["sqlite"] } # or mysql / postgres
+workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", features = ["sqlite"] } # or mysql / postgres
 ```
 
 ```rust
@@ -14,7 +14,7 @@ workflow-horizon = { git = "https://github.com/solutionforest/workflow-horizon",
 // so it needs no session or CSRF middleware.
 .with_routing(|routing, _| {
     routing.routes(|route| {
-        workflow_horizon::mount(route, workflow_horizon::Config::default());
+        workflow_lens::mount(route, workflow_lens::Config::default());
     });
 })
 ```
@@ -24,7 +24,7 @@ workflow-horizon = { git = "https://github.com/solutionforest/workflow-horizon",
 - **Runs**: newest first, filter by status and workflow name.
 - **Run detail**: the timeline of steps, sleeps and waits with tries, output and errors.
 - **Actions** (Phase 2, off while read-only): **Retry** a failed run, **Cancel** an unfinished run, **Resume** a waiting token with a JSON value, plus bulk retry/cancel from the Runs list. Each asks for confirmation.
-- **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-horizon.json`, no restart needed.
+- **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-lens.json`, no restart needed.
 
 ## Access rules
 Rules are evaluated top to bottom and the first match wins. If any `allow` rule exists, an IP that matches nothing is blocked. The default allows only localhost. The settings page refuses a change that would block the requester's own IP. Turning the dashboard off keeps the settings page reachable so you can turn it back on.

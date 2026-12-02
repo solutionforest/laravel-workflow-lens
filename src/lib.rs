@@ -1,4 +1,4 @@
-//! Horizon-style dashboard for Laravel Rust durable workflows.
+//! Waterline-style dashboard for Laravel Rust durable workflows.
 #[cfg(feature = "laravel")]
 pub mod laravel;
 pub mod panel;

@@ -8,7 +8,7 @@ pub trait SettingsStore: Send + Sync + 'static {
     fn save(&self, settings: &Settings) -> Result<(), String>;
 }
 
-/// JSON file, e.g. `storage/app/workflow-horizon.json`. A missing or broken file loads defaults.
+/// JSON file, e.g. `storage/app/workflow-lens.json`. A missing or broken file loads defaults.
 pub struct FileSettings(pub PathBuf);
 
 impl SettingsStore for FileSettings {
