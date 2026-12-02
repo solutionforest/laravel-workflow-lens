@@ -17,6 +17,7 @@ categories = ["web-programming", "development-tools::debugging"]
 include = [
     "/src/**",
     "/templates/**",
+    "/database/migrations/**",
     "/assets/fonts.css",
     "/assets/lens.css",
     "/assets/fonts/OFL-*.txt",

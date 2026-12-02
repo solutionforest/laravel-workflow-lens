@@ -6,6 +6,7 @@ use laravel::Application;
 use laravel::queue::Queueable;
 use laravel::time::ToSpan;
 use laravel::workflow::{Run, workflow};
+use workflow_lens::WorkflowLens;
 
 #[derive(Queueable)]
 struct FulfilOrder {
@@ -138,24 +139,15 @@ async fn onboard(mail_down: bool, tries: u32, nap_seconds: i64) -> laravel::Resu
 
 fn main() -> ExitCode {
     Application::configure()
-        .with_events(|events, _| workflow_lens::history::listen(events))
-        .with_schedule(|schedule, _| {
-            // The heartbeat lets the dashboard say when recover last ran.
-            schedule
-                .command("workflow:recover")
-                .every_minute()
-                .on_success(workflow_lens::audit::record_recover);
-            schedule
-                .call(workflow_lens::alerts::tick)
-                .every_five_minutes();
+        // The whole dashboard: routes at /workflows, its migrations, the history listeners,
+        // `workflow:recover` with its heartbeat, and the metrics and alerts tick.
+        .with_providers(|providers| {
+            providers.add(WorkflowLens::new());
         })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_routing(|routing, _| {
-            // `routes`, not `web`: the dashboard guards its own writes, so no session or CSRF
-            // middleware is wanted.
             routing.routes(|route| {
                 route.get("/start", start);
-                workflow_lens::mount(route, workflow_lens::Config::default());
             });
         })
         .run()

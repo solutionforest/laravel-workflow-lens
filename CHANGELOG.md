@@ -7,8 +7,12 @@ All notable changes to Workflow Lens are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **`WorkflowLens` service provider: a one-line install.** `providers.add(WorkflowLens::new())` registers the routes, the migrations (shipped in the crate), the history listeners, `workflow:recover` with its heartbeat, and the metrics and alerts tick. Options: `.path()`, `.settings_path()`, `.without_recover_schedule()` and `.without_alerts_schedule()`. Table names come from the app's workflow store config. The manual functions still work.
 - MIT licence, and crates.io metadata (licence, homepage, docs.rs, a packaged-file allow-list). The README installs from crates.io (`workflow-lens = "0.2"`) and uses absolute links, so it renders on crates.io.
 - CI checks that the crates.io package builds on its own (`cargo publish --dry-run`).
+
+### Changed
+- `history::migrate` skips its backfill, instead of failing, when the app's workflow tables don't exist yet or the workflow store isn't the database store. The provider's migrations can then run in any order.
 
 ## [0.2.1] - 2026-12-02
 
