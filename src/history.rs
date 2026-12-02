@@ -10,7 +10,7 @@ use laravel::workflow::events::{RunCancelled, RunCompleted, RunFailed};
 use laravel::workflow::{self, RunId};
 
 use crate::laravel::{COLUMNS, RunTuple, row};
-use crate::source::{HistoryQuery, HistoryRow, WorkflowStats, WorkflowSummary};
+use crate::source::{HistoryQuery, HistoryRow, WORKFLOW_SAMPLE, WorkflowStats, WorkflowSummary};
 
 const TABLE: &str = "workflow_lens_history";
 const TERMINAL: [&str; 3] = ["completed", "failed", "cancelled"];
@@ -196,7 +196,12 @@ pub(crate) async fn workflows(runs_table: &str) -> laravel::Result<Vec<WorkflowS
         live
     };
     let mut stats = BTreeMap::<String, WorkflowStats>::new();
-    let rows: Vec<(String, String, Timestamp, Option<Timestamp>)> = rows.get().await?;
+    // Bounded like the dashboard: the newest runs only, so a large history never loads in full.
+    let rows: Vec<(String, String, Timestamp, Option<Timestamp>)> = rows
+        .order_by(col("created_at").desc())
+        .limit(WORKFLOW_SAMPLE as u64)
+        .get()
+        .await?;
     for (workflow, status, created, finished) in rows {
         stats
             .entry(workflow)

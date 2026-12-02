@@ -119,6 +119,9 @@ impl WorkflowStats {
     }
 }
 
+/// The Workflows page summarizes at most this many of the newest runs, so one page load stays bounded.
+pub const WORKFLOW_SAMPLE: usize = 10_000;
+
 pub trait Source: Send + Sync + 'static {
     /// Newest first.
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
@@ -168,7 +171,7 @@ pub trait Source: Send + Sync + 'static {
             let mut stats = BTreeMap::<String, WorkflowStats>::new();
             for run in self
                 .runs(RunQuery {
-                    limit: usize::MAX,
+                    limit: WORKFLOW_SAMPLE,
                     ..RunQuery::default()
                 })
                 .await?
