@@ -193,3 +193,17 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 .view { display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--card) }
 .view a { padding: 6px 12px } .view button { border: 0; border-left: 1px solid var(--line); padding: 6px 10px }
 .save-view { margin-left: auto }
+
+/* Flow chart. */
+.flow { overflow: auto; padding: 12px; text-align: center }
+.flow svg { display: inline-block; vertical-align: top }
+.flow .edge { stroke: #a3a3a3; stroke-width: 1.2 } .flow .edge.dashed { stroke-dasharray: 4 4 }
+.flow marker path { fill: #a3a3a3 }
+.flow rect { fill: var(--card); stroke: #a3a3a3; stroke-width: 1.2 }
+.flow text { text-anchor: middle; fill: currentColor }
+.flow .name { font-size: 13px; font-weight: 500 } .flow .meta { font: 10.5px var(--mono); fill: #737373 }
+.flow .s-completed rect { stroke: #10b981 } .flow .s-failed rect { stroke: var(--accent); stroke-width: 2 }
+.flow .k-wait rect, .flow .k-inbox rect { fill: #f5f3ff } .flow .k-sleep rect { fill: #fffbeb }
+.flow .active rect { stroke: #f59e0b; stroke-width: 3 }
+.flow .s-expected rect { stroke: #d4d4d4; stroke-dasharray: 4 4; fill: transparent } .flow .s-expected text { fill: #a3a3a3 }
+.flow .s-cancelled rect { stroke: #737373 }

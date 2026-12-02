@@ -1367,3 +1367,22 @@ async fn all_matching_needs_a_filter_and_is_guarded() {
     assert!(log.lock().unwrap().is_empty() && locked_log.lock().unwrap().is_empty());
     assert_eq!(p.handle(get("/bulk/other", "127.0.0.1")).await.status, 404);
 }
+
+#[tokio::test]
+async fn the_run_page_draws_a_flow_chart_with_escaped_names() {
+    let body = secretive(false)
+        .handle(get("/runs/bbbbbbbb-2", "127.0.0.1"))
+        .await
+        .body;
+    assert!(
+        body.contains("<h2>Flow</h2>") && body.contains("class=\"node k-step s-failed"),
+        "{body}"
+    );
+    let live = panel()
+        .handle(get("/runs/cccccccc-3/live", "127.0.0.1"))
+        .await
+        .body;
+    // Inside `#run`, so the live refresh redraws it.
+    assert!(live.find("id=\"run\"") < live.find("<h2>Flow</h2>"));
+    assert!(live.contains("Not finished"));
+}

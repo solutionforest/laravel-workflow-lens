@@ -111,6 +111,22 @@ impl OnboardUser {
     }
 }
 
+/// Two steps at once, then one that needs both.
+#[derive(Queueable)]
+struct BuildReport;
+
+#[workflow(name = "report.build")]
+impl BuildReport {
+    async fn handle(self, run: &Run) -> laravel::Result<()> {
+        laravel::task::try_join!(
+            run.step("fetch sales", work(400)),
+            run.step("fetch refunds", work(600)),
+        )?;
+        run.step("publish report", work(100)).await?;
+        Ok(())
+    }
+}
+
 /// `GET /start` starts one of each workflow, so there is something to look at.
 async fn start() -> laravel::Result<&'static str> {
     FulfilOrder {
@@ -132,6 +148,7 @@ async fn start() -> laravel::Result<&'static str> {
     ApproveExpense { expense_id: 7 }.start().await?;
     ApproveExpense { expense_id: 8 }.start().await?;
     DripEmail.start().await?;
+    BuildReport.start().await?;
     // Finishes after a one-second nap: the reference path for the others.
     onboard(false, 3, 1).await?;
     // Sleeps for two days.
@@ -140,7 +157,7 @@ async fn start() -> laravel::Result<&'static str> {
     onboard(true, 3, 1).await?;
     // Out of tries at once.
     onboard(true, 1, 1).await?;
-    Ok("started 9 runs")
+    Ok("started 10 runs")
 }
 
 async fn onboard(mail_down: bool, tries: u32, nap_seconds: i64) -> laravel::Result<()> {

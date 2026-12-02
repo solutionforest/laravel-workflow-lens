@@ -81,6 +81,7 @@ pub mod audit;
 #[cfg(feature = "laravel")]
 mod bulk;
 pub mod failures;
+pub mod flow;
 #[cfg(feature = "laravel")]
 pub mod history;
 #[cfg(feature = "laravel")]

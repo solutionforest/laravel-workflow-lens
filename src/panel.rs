@@ -11,6 +11,7 @@ use minijinja::{Environment, context};
 
 use crate::actions::{self, Done};
 use crate::failures;
+use crate::flow;
 use crate::metrics;
 use crate::paused;
 use crate::payload;
@@ -1042,6 +1043,7 @@ impl Panel {
                 };
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
                 let trace = trace::link(&settings.trace_url, &run, Timestamp::now());
+                let flow = flow::build(&timeline, &run.status);
                 let version = match self.source.versions(vec![run.id.clone()]).await {
                     Ok(mut versions) => versions.remove(&run.id),
                     Err(e) => return Resp::text(500, &e),
@@ -1060,7 +1062,7 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, trace, version, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, flow, note, log, lost, payload, trace, version, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {

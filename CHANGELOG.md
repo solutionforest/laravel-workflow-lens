@@ -7,6 +7,7 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 ## [Unreleased]
 
 ### Added
+- Flow chart on the run page: what ran (parallel entries side by side), where the run is stopped, and the expected rest of the path. Server-rendered SVG, no JavaScript.
 - **Retry all** / **Cancel all** for every run matching a filter (up to 10,000): shows the count first, runs as a Laravel Rust job batch with progress and Stop, and audits each run. Needs the queue's `job_batches` table and a worker.
 - Version tracking: `WorkflowLens::version(..)` (or `APP_VERSION`) records which code finished each run; shown on the run page and per failure group. Run `migrate` for the new history column.
 - **Open trace** link on a run, from a URL template in Settings (`{run_id}`, `{workflow}`, `{from_ms}`, `{to_ms}`). `Settings` gains `trace_url`.

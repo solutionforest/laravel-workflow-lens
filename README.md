@@ -147,6 +147,10 @@ Filter the Runs page, then choose **Retry all…** or **Cancel all…**. You see
 
 It needs a queue worker and the `job_batches` table from `laravel::queue::tables!()`. A filter is required, and archived runs are never included. Turning on read-only stops new bulk actions but not one already queued: use **Stop** for that.
 
+## Flow Chart
+
+Each run page draws the run as a flow chart above its timeline: steps, sleeps, and waits in order, entries that ran at the same time side by side, the box the run is stopped on highlighted, and, from the workflow's latest completed run, the rest of the expected path dashed. It is plain server-rendered SVG. Because it is drawn from recorded entries, it shows what happened rather than the code's branches, and a step that is executing right now appears once it returns.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

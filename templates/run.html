@@ -30,6 +30,16 @@
 {% else %}{% for token in run.waiting_for %}<section class="section"><h2>Waiting for input</h2><form class="panel resume" hx-post="{{ base }}/runs/{{ run.id }}/resume" hx-target="body" hx-confirm="Resume the wait?">
 <input type="hidden" name="token" value="{{ token }}"><p>This run is paused until <code>{{ token }}</code> gets a value.</p>
 <div class="row"><input name="value" placeholder="JSON value, e.g. true" size="28"><button class="primary">Resume</button></div></form></section>{% endfor %}{% endif %}
+{% if timeline.bars or (timeline.path and timeline.path.upcoming) %}
+<section class="section"><h2>Flow</h2><div class="panel flow"><svg width="{{ flow.width }}" height="{{ flow.height }}" viewBox="0 0 {{ flow.width }} {{ flow.height }}" role="img" aria-label="Flow of this run; the timeline below lists the same entries">
+<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
+{% for e in flow.edges %}<line class="edge{% if e.dashed %} dashed{% endif %}" x1="{{ e.x1 }}" y1="{{ e.y1 }}" x2="{{ e.x2 }}" y2="{{ e.y2 }}" marker-end="url(#arrow)"/>
+{% endfor %}{% for n in flow.nodes %}<g class="node k-{{ n.kind }} s-{{ n.state|replace(" ", "-") }}{% if n.active %} active{% endif %}"><title>{{ n.title }}{% if n.meta %} — {{ n.meta }}{% endif %}</title>
+<rect x="{{ n.x }}" y="{{ n.y }}" width="{{ n.w }}" height="{{ n.h }}" rx="{{ 24 if n.kind in ["start","end"] else (14 if n.kind == "sleep" else 3) }}"/>
+<text class="name" x="{{ n.x + n.w // 2 }}" y="{{ n.y + (21 if n.meta else 29) }}">{{ n.label }}</text>{% if n.meta %}<text class="meta" x="{{ n.x + n.w // 2 }}" y="{{ n.y + 37 }}">{{ n.meta }}</text>{% endif %}</g>
+{% endfor %}</svg></div>
+<p class="muted">Entries that ran at the same time sit side by side. Dashed boxes come from the latest completed run.</p></section>
+{% endif %}
 <section class="section"><div class="row spread section-head"><h2>Timeline <span class="count">{{ timeline.bars|length }}</span></h2>
 <span class="axis">{% if timeline.live %}<span class="live">Live</span><span>·</span>{% endif %}<span>0 – {{ timeline.span }}</span></span></div><div class="panel">
 {% for s in timeline.bars %}<div class="step s-{{ s.status }}{% if s.active %} active{% endif %}"><span class="n">{{ "%02d"|format(loop.index) }}</span><div><span class="name">{{ s.name }}</span><span class="meta">{{ s.kind }}{% if s.tries %} · {{ s.tries }} {{ "try" if s.tries == 1 else "tries" }}{% endif %} · {{ s.duration }}{% if s.timed_out %} · timed out{% endif %}</span>
