@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 tokio = { version = "1", features = ["time"] }
 laravel = { package = "laravel-rust", version = "0.1.4", features = ["database-sqlite"] }
-workflow-lens = { path = "../..", features = ["sqlite"] }
+laravel-workflow-lens = { path = "../..", features = ["sqlite"] }
 serde = { version = "1", features = ["derive"] }
 
 [workspace]

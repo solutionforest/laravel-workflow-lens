@@ -20,7 +20,7 @@ env:
 
 jobs:
   publish:
-    name: publish workflow-lens to crates.io
+    name: publish laravel-workflow-lens to crates.io
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +46,7 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${VERSION}."
             exit 1
           fi
-          echo "Publishing workflow-lens v${VERSION}"
+          echo "Publishing laravel-workflow-lens v${VERSION}"
 
       - name: Run fmt, clippy, rustdoc, and tests
         run: |
@@ -67,8 +67,8 @@ jobs:
       - name: Write publish summary
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## Published \`workflow-lens\` v${{ steps.meta.outputs.version }}
+          ## Published \`laravel-workflow-lens\` v${{ steps.meta.outputs.version }}
 
-          - **crates.io:** https://crates.io/crates/workflow-lens/${{ steps.meta.outputs.version }}
-          - **docs.rs:** https://docs.rs/workflow-lens/${{ steps.meta.outputs.version }}
+          - **crates.io:** https://crates.io/crates/laravel-workflow-lens/${{ steps.meta.outputs.version }}
+          - **docs.rs:** https://docs.rs/laravel-workflow-lens/${{ steps.meta.outputs.version }}
           EOF

@@ -6,7 +6,7 @@ use laravel::Application;
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
-use workflow_lens::WorkflowLens;
+use laravel_workflow_lens::WorkflowLens;
 
 mod schema {
     laravel::workflow::tables!();

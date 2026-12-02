@@ -2,7 +2,7 @@
 //!
 //! ```no_run
 //! use laravel::Application;
-//! use workflow_lens::WorkflowLens;
+//! use laravel_workflow_lens::WorkflowLens;
 //!
 //! Application::configure()
 //!     .with_providers(|providers| {
@@ -72,7 +72,7 @@ impl WorkflowLens {
     }
 
     /// Skip scheduling `workflow:recover`. If you schedule it yourself, attach
-    /// `.on_success(workflow_lens::audit::record_recover)` to keep the heartbeat check active.
+    /// `.on_success(laravel_workflow_lens::audit::record_recover)` to keep the heartbeat check active.
     #[must_use]
     pub fn without_recover_schedule(mut self) -> Self {
         self.schedule_recover = false;

@@ -42,7 +42,7 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
 ///     schedule
 ///         .command("workflow:recover")
 ///         .every_five_minutes()
-///         .on_success(workflow_lens::audit::record_recover);
+///         .on_success(laravel_workflow_lens::audit::record_recover);
 /// });
 /// ```
 ///

@@ -6,6 +6,11 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-02
+
+### Changed
+- Renamed the Cargo crate from `workflow-lens` to **`laravel-workflow-lens`** (`use laravel_workflow_lens::WorkflowLens;`) to match the `solutionforest/laravel-workflow-lens` repository. Database table names (`workflow_lens_*`), Prometheus metric names, and `/workflows` routes remain unchanged.
+
 ## [0.2.3] - 2026-12-02
 
 ### Added
@@ -61,7 +66,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.0...v0.2.1

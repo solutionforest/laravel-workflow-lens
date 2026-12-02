@@ -12,7 +12,7 @@
 //! # #[cfg(feature = "laravel")]
 //! # mod app {
 //! use laravel::Application;
-//! use workflow_lens::WorkflowLens;
+//! use laravel_workflow_lens::WorkflowLens;
 //!
 //! pub fn main() -> std::process::ExitCode {
 //!     Application::configure()
@@ -42,13 +42,13 @@
 //! pub fn main() -> std::process::ExitCode {
 //!     Application::configure()
 //!         // Summarize finished runs so history survives `workflow:prune`.
-//!         .with_events(|events, _| workflow_lens::history::listen(events))
+//!         .with_events(|events, _| laravel_workflow_lens::history::listen(events))
 //!         .with_schedule(|schedule, _| {
 //!             schedule
 //!                 .command("workflow:recover")
 //!                 .every_minute()
-//!                 .on_success(workflow_lens::audit::record_recover);
-//!             schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+//!                 .on_success(laravel_workflow_lens::audit::record_recover);
+//!             schedule.call(laravel_workflow_lens::alerts::tick).every_five_minutes();
 //!         })
 //!         // Behind nginx, Caddy, or a load balancer, trust it so IP rules see real client IPs.
 //!         .with_middleware(|middleware, _| {
@@ -57,7 +57,7 @@
 //!         // `routes`, not `web`: the dashboard guards its own writes.
 //!         .with_routing(|routing, _| {
 //!             routing.routes(|route| {
-//!                 workflow_lens::mount(route, workflow_lens::Config::default());
+//!                 laravel_workflow_lens::mount(route, laravel_workflow_lens::Config::default());
 //!             });
 //!         })
 //!         .run()

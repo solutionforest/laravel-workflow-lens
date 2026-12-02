@@ -42,7 +42,7 @@
     "name": "Workflow Lens",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
-    "softwareVersion": "0.2.3",
+    "softwareVersion": "0.2.4",
     "description": "A Horizon-style dashboard crate for Laravel Rust durable workflows with Gantt step timelines, paused board, failure recovery, retained history, SVG metrics, alerts, and Prometheus.",
     "url": "https://solutionforest.github.io/laravel-workflow-lens/",
     "codeRepository": "https://github.com/solutionforest/laravel-workflow-lens",
@@ -67,7 +67,7 @@
         </svg>
         <span>Workflow Lens</span>
       </a>
-      <span class="version-pill">v0.2.3</span>
+      <span class="version-pill">v0.2.4</span>
 
       <div class="topbar-right">
         <div class="search-wrap">
@@ -226,7 +226,7 @@
           <code>queue:work</code> process.
         </p>
         <p>
-          Add <code>workflow-lens</code> to your <code>Cargo.toml</code> and enable the single database
+          Add <code>laravel-workflow-lens</code> to your <code>Cargo.toml</code> and enable the single database
           feature matching your driver so Cargo unifies features cleanly with <code>laravel-rust</code>:
         </p>
 
@@ -235,7 +235,7 @@
           <pre><code><span class="cm"># Pick one feature matching your database: "sqlite", "postgres", or "mysql" (also for MariaDB).</span>
 [<span class="ty">dependencies</span>]
 laravel = { package = <span class="str">"laravel-rust"</span>, version = <span class="str">"0.1.4"</span>, features = [<span class="str">"database-postgres"</span>] }
-workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span class="str">"postgres"</span>] }</code></pre>
+laravel-workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span class="str">"postgres"</span>] }</code></pre>
         </div>
 
         <div class="table-wrap">
@@ -295,7 +295,7 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
         <div class="code-block">
           <div class="code-bar"><span>src/main.rs</span><button class="copy-btn" type="button">Copy</button></div>
           <pre><code><span class="kw">use</span> laravel::<span class="ty">Application</span>;
-<span class="kw">use</span> workflow_lens::<span class="ty">WorkflowLens</span>;
+<span class="kw">use</span> laravel_workflow_lens::<span class="ty">WorkflowLens</span>;
 
 <span class="kw">fn</span> <span class="fn">main</span>() -&gt; std::process::<span class="ty">ExitCode</span> {
     <span class="ty">Application</span>::<span class="fn">configure</span>()
@@ -350,10 +350,10 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
           <span class="callout-title">Wiring It Yourself</span>
           <p>
             The service provider is a convenient shortcut. If you only want specific pieces, call
-            <code>workflow_lens::mount</code>, <code>history::listen</code>,
+            <code>laravel_workflow_lens::mount</code>, <code>history::listen</code>,
             <code>audit::record_recover</code>, <code>alerts::tick</code>, and the
             <code>history</code>, <code>audit</code>, and <code>metrics</code> <code>::migrate</code>
-            helpers directly. See the <a href="https://docs.rs/workflow-lens">API documentation</a>
+            helpers directly. See the <a href="https://docs.rs/laravel-workflow-lens">API documentation</a>
             for a complete compiled example.
           </p>
         </div>
@@ -485,7 +485,7 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
           or <code>7d</code> and scope to any single workflow.
         </p>
         <p>
-          <code>WorkflowLens::new()</code> automatically schedules <code>workflow_lens::alerts::tick</code>
+          <code>WorkflowLens::new()</code> automatically schedules <code>laravel_workflow_lens::alerts::tick</code>
           every five minutes (alerts remain off until enabled in Settings) to persist buckets into
           <code>workflow_lens_metrics</code> across both live and pruned history rows. Before
           snapshots exist, the page automatically falls back to bucketing recent runs on the fly.
@@ -498,7 +498,7 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
 
         <h2 id="alert-notifications">Slack &amp; Email Alerts</h2>
         <p>
-          When <code>workflow_lens::alerts::tick</code> runs on your schedule, Workflow Lens evaluates
+          When <code>laravel_workflow_lens::alerts::tick</code> runs on your schedule, Workflow Lens evaluates
           three configurable rules and delivers alerts via Slack incoming webhooks
           (<code>laravel::http::client</code>) and/or email (<code>laravel::mail</code>):
         </p>
@@ -585,7 +585,7 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
         </ol>
 
         <footer class="doc-footer">
-          <span>Workflow Lens v0.2.3 · Solution Forest Limited</span>
+          <span>Workflow Lens v0.2.4 · Solution Forest Limited</span>
           <span>Built for Laravel Rust 0.1.4 · <a href="https://github.com/solutionforest/laravel-workflow-lens">GitHub Repository</a></span>
         </footer>
       </article>
