@@ -302,6 +302,9 @@ impl Source for DbSource {
                             output: text(s, "output"),
                             error: text(s, "error"),
                             wake_at: text(s, "wake_at"),
+                            started_at: text(s, "started_at"),
+                            finished_at: text(s, "finished_at"),
+                            timed_out: s["timed_out"].as_bool().unwrap_or(false),
                         })
                         .collect()
                 })

@@ -3,3 +3,4 @@ database.sqlite*
 storage/
 target/
 gateway-is-back
+mail-is-back

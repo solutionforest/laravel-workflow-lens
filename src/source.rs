@@ -42,6 +42,11 @@ pub struct StepRow {
     pub output: Option<String>,
     pub error: Option<String>,
     pub wake_at: Option<String>,
+    /// When the run first reached the entry.
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    /// A wait that ended without getting a value.
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -196,6 +201,28 @@ pub trait Source: Send + Sync + 'static {
     }
 
     fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>>;
+    /// The entries of the newest completed run of `workflow` other than `exclude`: the path a run
+    /// is expected to follow. `None` when there is no such run (yet, or any more).
+    fn reference(
+        &self,
+        workflow: &str,
+        exclude: &str,
+    ) -> BoxFuture<'_, SourceResult<Option<Vec<StepRow>>>> {
+        let (workflow, exclude) = (workflow.to_owned(), exclude.to_owned());
+        Box::pin(async move {
+            let completed = self
+                .runs(RunQuery {
+                    status: Some("completed".into()),
+                    workflow: Some(workflow),
+                    limit: 2,
+                })
+                .await?;
+            match completed.into_iter().find(|run| run.id != exclude) {
+                Some(run) => Ok(self.run(&run.id).await?.map(|(_, steps)| steps)),
+                None => Ok(None),
+            }
+        })
+    }
     /// Runs that should have woken or whose lease expired.
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
     /// Cancel an unfinished run. `Ok(false)`: it was not cancellable.

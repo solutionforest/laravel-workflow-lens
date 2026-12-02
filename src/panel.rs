@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
-use jiff::civil::Date;
+use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
 use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
 use crate::source::{HistoryQuery, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE};
+use crate::timeline;
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
@@ -128,6 +129,8 @@ impl Panel {
             ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
             ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
+            // htmx refreshes a live run from this: the same page, from which it takes `#run`.
+            ("GET" | "HEAD", ["runs", id, "live"]) => self.run(id, &settings).await,
             ("GET" | "HEAD", ["settings"]) => self.settings_page(&req, &settings, None),
             ("POST", ["settings"]) => self.save_settings(&req, &settings),
             ("POST", ["runs", "bulk"]) => self.bulk(&req, &settings).await,
@@ -293,15 +296,30 @@ impl Panel {
 
     async fn run_page(&self, id: &str, note: Option<String>, settings: &Settings) -> Resp {
         match self.source.run(id).await {
-            Ok(Some((run, steps))) => self.render(
-                "run.html",
-                context! { base => self.base(), page => "runs", run, steps, note, read_only => settings.read_only },
-            ),
+            Ok(Some((run, steps))) => {
+                // A completed run is its own path, so it is not compared with another.
+                let reference = if run.status == "completed" {
+                    None
+                } else {
+                    match self.source.reference(&run.workflow, &run.id).await {
+                        Ok(reference) => reference,
+                        Err(e) => return Resp::text(500, &e),
+                    }
+                };
+                let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
+                self.render(
+                    "run.html",
+                    context! { base => self.base(), page => "runs", run, timeline, note, read_only => settings.read_only },
+                )
+            }
             Ok(None) => match self.source.archived_run(id).await {
-                Ok(Some(row)) => self.render("run.html", context! {
-                    base => self.base(), page => "runs", run => row.run,
-                    archived_steps => row.archived_steps, note, read_only => true,
-                }),
+                Ok(Some(row)) => self.render(
+                    "run.html",
+                    context! {
+                        base => self.base(), page => "runs", run => row.run,
+                        archived_steps => row.archived_steps, note, read_only => true,
+                    },
+                ),
                 Ok(None) => Resp::text(404, "Not Found"),
                 Err(e) => Resp::text(500, &e),
             },

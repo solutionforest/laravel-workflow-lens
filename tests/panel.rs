@@ -46,6 +46,9 @@ impl Source for Fake {
             output: None,
             error: Some("declined".into()),
             wake_at: None,
+            started_at: Some("2026-12-02T03:00:00Z".into()),
+            finished_at: Some("2026-12-02T03:00:01Z".into()),
+            timed_out: false,
         };
         let found = self
             .0
@@ -440,4 +443,29 @@ async fn live_runs_are_not_labelled_archived() {
         "{}",
         r.body
     );
+}
+
+#[tokio::test]
+async fn run_page_draws_the_timeline_and_refreshes_only_unfinished_runs() {
+    let p = panel();
+    let done = p.handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await.body;
+    assert!(
+        done.contains("class=\"track\"") && done.contains("1.0s"),
+        "{done}"
+    );
+    assert!(!done.contains("hx-trigger=\"every 3s [window.lensIdle()]\""));
+
+    let live = p.handle(get("/runs/cccccccc-3/live", "127.0.0.1")).await;
+    assert_eq!(live.status, 200);
+    assert!(live.body.contains("hx-select=\"#run\""));
+    // The fake's completed run belongs to another workflow, so there is no expected path.
+    assert!(!live.body.contains("Expected path"));
+}
+
+#[tokio::test]
+async fn failed_run_is_compared_with_the_latest_completed_run() {
+    let r = panel().handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await;
+    assert!(r.body.contains("Expected path"), "{}", r.body);
+    // The fake completed run has the same single step, so there are no greyed upcoming entries.
+    assert!(!r.body.contains("Greyed entries"), "{}", r.body);
 }

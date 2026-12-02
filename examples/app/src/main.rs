@@ -61,6 +61,40 @@ impl DripEmail {
     }
 }
 
+/// Several steps, a flaky one that retries with a backoff, and a sleep.
+#[derive(Queueable)]
+struct OnboardUser {
+    mail_down: bool,
+    tries: u32,
+    nap_seconds: i64,
+}
+
+async fn work(millis: u64) -> laravel::Result<()> {
+    tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+    Ok(())
+}
+
+#[workflow(name = "user.onboard")]
+impl OnboardUser {
+    async fn handle(self, run: &Run) -> laravel::Result<()> {
+        run.step("create account", work(300)).await?;
+        run.step("provision workspace", work(900)).await?;
+        run.step("send welcome", async {
+            work(200).await?;
+            if self.mail_down && !std::path::Path::new("mail-is-back").exists() {
+                return Err(laravel::Error::msg("SMTP timeout"));
+            }
+            Ok(())
+        })
+        .tries(self.tries)
+        .backoff([2.minutes()])
+        .await?;
+        run.sleep(self.nap_seconds.seconds()).await?;
+        run.step("send tips", work(250)).await?;
+        Ok(())
+    }
+}
+
 /// `GET /start` starts one of each workflow, so there is something to look at.
 async fn start() -> laravel::Result<&'static str> {
     FulfilOrder {
@@ -80,7 +114,26 @@ async fn start() -> laravel::Result<&'static str> {
     ApproveExpense { expense_id: 7 }.start().await?;
     ApproveExpense { expense_id: 8 }.start().await?;
     DripEmail.start().await?;
-    Ok("started 5 runs")
+    // Finishes after a one-second nap: the reference path for the others.
+    onboard(false, 3, 1).await?;
+    // Sleeps for two days.
+    onboard(false, 3, 2 * 86_400).await?;
+    // Waits two minutes before trying the mail again.
+    onboard(true, 3, 1).await?;
+    // Out of tries at once.
+    onboard(true, 1, 1).await?;
+    Ok("started 9 runs")
+}
+
+async fn onboard(mail_down: bool, tries: u32, nap_seconds: i64) -> laravel::Result<()> {
+    OnboardUser {
+        mail_down,
+        tries,
+        nap_seconds,
+    }
+    .start()
+    .await?;
+    Ok(())
 }
 
 fn main() -> ExitCode {
