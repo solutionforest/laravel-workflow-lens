@@ -1,49 +1,49 @@
 # Changelog
 
-All notable changes to Workflow Lens are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-[Semantic Versioning](https://semver.org/). Before 1.0, a minor version may include breaking changes.
+All notable changes to Workflow Lens are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/). Prior to 1.0, minor releases may include breaking changes.
 
 ## [Unreleased]
 
 ### Added
-- **`WorkflowLens` service provider: a one-line install.** `providers.add(WorkflowLens::new())` registers the routes, the migrations (shipped in the crate), the history listeners, `workflow:recover` with its heartbeat, and the metrics and alerts tick. Options: `.path()`, `.settings_path()`, `.without_recover_schedule()` and `.without_alerts_schedule()`. Table names come from the app's workflow store config. The manual functions still work.
-- MIT licence, and crates.io metadata (licence, homepage, docs.rs, a packaged-file allow-list). The README installs from crates.io (`workflow-lens = "0.2"`) and uses absolute links, so it renders on crates.io.
-- CI checks that the crates.io package builds on its own (`cargo publish --dry-run`).
+- **`WorkflowLens` service provider for one-line installation:** `providers.add(WorkflowLens::new())` automatically registers routes, bundled migrations, history listeners, `workflow:recover` with heartbeat reporting, and the 5-minute metrics/alerts tick. Supports `.path()`, `.settings_path()`, `.without_recover_schedule()`, and `.without_alerts_schedule()`, and reads custom table names directly from your workflow store config. Manual setup helpers remain available.
+- MIT license and crates.io metadata (license, homepage, docs.rs link, and packaged-file allowlist). Updated `README.md` to install from crates.io (`workflow-lens = "0.2"`) with absolute links and image URLs for crates.io rendering.
+- CI packaging check verifying the crates.io archive builds cleanly (`cargo publish --dry-run --features sqlite`).
 
 ### Changed
-- `history::migrate` skips its backfill, instead of failing, when the app's workflow tables don't exist yet or the workflow store isn't the database store. The provider's migrations can then run in any order.
+- `history::migrate` now skips backfilling instead of failing when workflow tables do not yet exist or when the non-database workflow store is configured, allowing provider migrations to run in any order.
 
 ## [0.2.1] - 2026-12-02
 
 ### Fixed
-- The page of an archived (pruned) run returned 500 because the template read a variable the page didn't pass. Templates now render in strict mode, so a missing variable is caught in tests.
-- The docs said to schedule `workflow_lens::metrics::snapshot`, which doesn't compile: the scheduler can't call a function that returns `Result<usize>`. The docs now point to `alerts::tick`. Every example in the API docs is compiled by `cargo test --doc`.
+- Archived (pruned) run pages returned HTTP 500 because the template referenced a variable the handler did not pass. Templates now render in strict mode so missing variables fail in tests.
+- Documentation previously instructed scheduling `workflow_lens::metrics::snapshot`, which fails to compile because the scheduler does not accept `Result<usize>`. Docs now point to `workflow_lens::alerts::tick`, and API doc examples are compiled by `cargo test --doc`.
 
 ### Changed
-- Quality gates: clippy pedantic plus `missing_docs`, `unsafe_code = forbid` and no `unwrap` outside tests, all as errors. Also rustdoc with `-D warnings`, a compiled doc example of the documented setup, an MSRV check (Rust 1.99), and `cargo deny` for advisories, licences and sources. Every public item is documented.
-- Numeric conversions are checked or saturating instead of `as` casts, and the settings lock recovers from poisoning instead of panicking.
-- Repository: `CONTRIBUTING.md`, `SECURITY.md`, a pull request template and Dependabot.
+- Added strict quality gates: Clippy pedantic, `missing_docs`, `unsafe_code = "forbid"`, no `unwrap` outside tests, rustdoc with `-D warnings`, compiled doc examples, MSRV 1.99 verification, and `cargo-deny` checks for advisories, licenses, and sources. Documented all public items.
+- Replaced `as` numeric casts with checked or saturating conversions, and made the settings lock recover from poisoning instead of panicking.
+- Added `CONTRIBUTING.md`, `SECURITY.md`, a pull request template, and Dependabot configuration.
 
 ## [0.2.0] - 2026-12-02
 
 ### Added
-- **Trends page** (`/workflows/trends`): pure-SVG charts in 5-minute buckets for throughput, failure rate and p95 duration. Windows of 1h, 6h, 24h and 7d, with a per-workflow filter.
-- **Metric snapshots:** the optional `workflow_lens::metrics::migrate` adds the `workflow_lens_metrics` and `workflow_lens_alerts` tables. Without them, the page aggregates recent runs on the fly.
-- **Alerts:** Slack webhook and email alerts for failure-rate spikes, overdue runs and a stale `workflow:recover` heartbeat, each with a cooldown. Schedule `workflow_lens::alerts::tick` every five minutes.
-- **Prometheus:** an opt-in endpoint at `/workflows/metrics`, protected by the IP rules.
-- **Docs:** a GitHub Pages documentation site with an Open Graph share image.
+- **Trends page** (`/workflows/trends`): pure-SVG charts in 5-minute buckets for throughput, failure rate, and p95 duration across `1h`, `6h`, `24h`, and `7d` windows with per-workflow filtering.
+- **Metric snapshots:** optional `workflow_lens::metrics::migrate` adds the `workflow_lens_metrics` and `workflow_lens_alerts` tables; without them, the page aggregates recent runs on the fly.
+- **Alerts:** Slack webhook and email notifications for failure-rate spikes, overdue runs, and stale `workflow:recover` heartbeats with configurable cooldowns via `workflow_lens::alerts::tick`.
+- **Prometheus endpoint:** opt-in `/workflows/metrics` endpoint protected by IP access rules.
+- **Documentation site:** GitHub Pages documentation with an Open Graph social share image.
 
 ### Security
-- Slack webhooks must use `https://`, and alert recipients must be plain email addresses. This refuses header injection.
-- Alert errors never repeat the webhook URL, which contains the webhook's secret.
+- Slack webhooks now require `https://`, and email recipients are validated as plain addresses to prevent header injection.
+- Alert errors never include the webhook URL, preventing embedded webhook secrets from leaking into logs or UI messages.
 
 ### Fixed
-- A failing alert channel no longer stops the others from sending. A Slack response outside 2xx counts as a failure.
+- A failing alert channel no longer prevents other channels from sending, and non-2xx Slack responses are now treated as delivery failures.
 
 ## [0.1.0] - 2026-12-02
 
-First release. It includes the Dashboard, Workflows, retained run history, the run timeline, the Paused board with overdue detection, the Failures and recovery center with an audit log, IP access rules and read-only mode. Tested against SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
+Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
 [Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...v0.2.1

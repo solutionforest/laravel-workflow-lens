@@ -1,4 +1,4 @@
-//! Workflow Lens as a service provider: add it to the application and the dashboard is installed.
+//! Workflow Lens as a Laravel Rust service provider: register it once and the dashboard is ready.
 //!
 //! ```no_run
 //! use laravel::Application;
@@ -11,13 +11,13 @@
 //!     .run();
 //! ```
 //!
-//! That registers everything the dashboard needs:
+//! Registering [`WorkflowLens`] automatically sets up everything the dashboard needs:
 //!
-//! - **Routes**: the dashboard at `/workflows`.
-//! - **Migrations**: the history, audit and metrics tables, run by your app's `migrate`.
-//! - **Listeners**: finished runs are summarized, so history survives `workflow:prune`.
-//! - **Schedule**: `workflow:recover` every minute, which reports its heartbeat to the dashboard,
-//!   and the metrics and alerts tick every five minutes.
+//! - **Routes**: mounts the dashboard at `/workflows`.
+//! - **Migrations**: registers the history, audit, metrics, and alerts tables for your app's `migrate`.
+//! - **Listeners**: summarizes finished runs so their history survives `workflow:prune`.
+//! - **Schedule**: runs `workflow:recover` every minute (reporting its heartbeat to the dashboard)
+//!   and runs the metrics and alerts tick every five minutes.
 
 use std::path::PathBuf;
 
@@ -51,36 +51,36 @@ impl Default for WorkflowLens {
 }
 
 impl WorkflowLens {
-    /// The dashboard at `/workflows`, with its settings in `storage/app/workflow-lens.json`.
+    /// Serve the dashboard at `/workflows`, storing settings in `storage/app/workflow-lens.json`.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Serve the dashboard under another path, such as `/ops/workflows`.
+    /// Serve the dashboard at a custom path, such as `/ops/workflows`.
     #[must_use]
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();
         self
     }
 
-    /// Keep the settings panel's file somewhere else.
+    /// Store the settings panel's JSON file at a custom path.
     #[must_use]
     pub fn settings_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.settings_path = path.into();
         self
     }
 
-    /// Leave `workflow:recover` to your own schedule. Without the dashboard's heartbeat, add
-    /// `.on_success(workflow_lens::audit::record_recover)` to it to keep the recover check.
+    /// Skip scheduling `workflow:recover`. If you schedule it yourself, attach
+    /// `.on_success(workflow_lens::audit::record_recover)` to keep the heartbeat check active.
     #[must_use]
     pub fn without_recover_schedule(mut self) -> Self {
         self.schedule_recover = false;
         self
     }
 
-    /// Don't schedule the metrics and alerts tick. The Trends page then aggregates recent runs
-    /// on the fly, and no alerts are sent.
+    /// Skip scheduling the five-minute metrics and alerts tick. The Trends page will aggregate
+    /// recent runs on the fly and no alert notifications will be sent.
     #[must_use]
     pub fn without_alerts_schedule(mut self) -> Self {
         self.schedule_alerts = false;
