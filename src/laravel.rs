@@ -402,11 +402,14 @@ impl Source for DbSource {
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async move {
             let cutoff = Timestamp::now() - SignedDuration::from_secs(paused::GRACE_SECONDS);
-            let resumed: Vec<String> = db::table(waits_table())
+            let mut resumed: Vec<String> = db::table(waits_table())
                 .filter(!col("number").is_null() & col("resumed_at").le(cutoff))
+                .order_by(col("run_id"))
+                .limit(PAUSED_LIMIT as u64)
                 .pluck("run_id")
                 .await
                 .map_err(|e| e.to_string())?;
+            resumed.dedup();
             let due = col("status").is_in(["pending", "waiting"]) & col("wake_at").le(cutoff);
             let abandoned = col("status").eq("running")
                 & (col("leased_until").is_null() | col("leased_until").le(cutoff));

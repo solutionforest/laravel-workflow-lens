@@ -23,6 +23,7 @@ workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", featu
 - **Dashboard**: counts per status over the latest 1000 runs, plus a red banner and list for [overdue runs](#paused-board-and-overdue-runs). Refreshes every 3 seconds.
 - **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
 - **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
+- **Paused**: Sleeping, Waiting for token (with inline Resume), and Backoff tabs, plus the overdue list. See [Paused board and overdue runs](#paused-board-and-overdue-runs).
 - **Run detail**: a time-scaled timeline of steps, sleeps and waits. See [Run timeline](#run-timeline).
 - **Actions** (Phase 2, off while read-only): **Retry** a failed run, **Cancel** an unfinished run, **Resume** a waiting token with a JSON value, plus bulk retry/cancel from the Runs list. Each asks for confirmation.
 - **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-lens.json`, no restart needed.

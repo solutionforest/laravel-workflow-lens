@@ -80,7 +80,14 @@ pub fn board(entries: Vec<PausedEntry>, now: Timestamp) -> Board {
         (backoff, &mut board.backoff),
     ] {
         let mut from = from;
-        from.sort_by_key(|(at, _)| *at);
+        from.sort_by(|(a_at, a), (b_at, b)| {
+            (a_at.is_none(), *a_at, &a.run_id, &a.name).cmp(&(
+                b_at.is_none(),
+                *b_at,
+                &b.run_id,
+                &b.name,
+            ))
+        });
         to.extend(from.into_iter().map(|(_, row)| row));
     }
     board
@@ -165,5 +172,22 @@ mod tests {
         );
         assert!(board.sleeping[0].overdue && !board.sleeping[1].overdue);
         assert_eq!(board.sleeping[0].due.as_deref(), Some("1m 30s late"));
+    }
+
+    #[test]
+    fn sorting_puts_missing_timestamps_last_and_breaks_ties_by_run_id() {
+        let board = board(
+            vec![
+                entry("run-b", "sleep", "s", 0, None),
+                entry("run-c", "sleep", "s", 0, Some(200)),
+                entry("run-a", "sleep", "s", 0, Some(200)),
+                entry("wait-2", "wait", "t2", 50, None),
+                entry("wait-1", "wait", "t1", 50, None),
+            ],
+            at(100).parse().unwrap(),
+        );
+        let ids = |rows: &[Row]| rows.iter().map(|r| r.run_id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&board.sleeping), ["run-a", "run-c", "run-b"]);
+        assert_eq!(ids(&board.waiting), ["wait-1", "wait-2"]);
     }
 }
