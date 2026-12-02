@@ -14,14 +14,14 @@
 {% if lost %}<div class="notice err"><b>Lease lost.</b> The worker running this run stopped renewing its lease and may have crashed. It continues when a worker claims it again.</div>{% endif %}
 {% if run.error %}<div class="notice{% if run.status == "failed" %} err{% endif %}">{{ run.error }}</div>{% endif %}
 <div class="facts"><div><span class="k">Run ID</span><span class="mono">{{ run.id }}</span></div>
-<div><span class="k">Started (UTC)</span>{{ run.created_at[:19]|replace("T", " ") }}</div>
-{% if run.finished_at %}<div><span class="k">Finished (UTC)</span>{{ run.finished_at[:19]|replace("T", " ") }}</div>{% elif run.wake_at %}<div><span class="k">Wakes (UTC)</span>{{ run.wake_at[:19]|replace("T", " ") }}</div>{% else %}<div><span class="k">Finished</span><span class="muted">Not yet</span></div>{% endif %}
+<div><span class="k">Started (<span data-tz>UTC</span>)</span><time datetime="{{ run.created_at }}">{{ run.created_at[:19]|replace("T", " ") }}</time></div>
+{% if run.finished_at %}<div><span class="k">Finished (<span data-tz>UTC</span>)</span><time datetime="{{ run.finished_at }}">{{ run.finished_at[:19]|replace("T", " ") }}</time></div>{% elif run.wake_at %}<div><span class="k">Wakes (<span data-tz>UTC</span>)</span><time datetime="{{ run.wake_at }}">{{ run.wake_at[:19]|replace("T", " ") }}</time></div>{% else %}<div><span class="k">Finished</span><span class="muted">Not yet</span></div>{% endif %}
 {% if timeline is defined and timeline.path %}<div><span class="k">Expected path</span>{{ timeline.path.done }} of {{ timeline.path.total }} done</div>{% endif %}
 {% if version %}<div><span class="k">Ended on version</span><span class="mono">{{ version }}</span></div>{% endif %}
 {% if archived %}<div><span class="k">Recorded steps</span>{{ archived_steps }}</div>{% endif %}</div>
 </section>
-{% if log %}<section class="section"><h2>Recovery log <span class="count">{{ log|length }}</span></h2><div class="panel"><table><thead><tr><th>When (UTC)</th><th>Action</th><th>Who</th><th>From IP</th><th>Detail</th></tr></thead><tbody>
-{% for a in log %}<tr><td class="when">{{ a.created_at[:19]|replace("T", " ") }}</td><td><b>{{ a.action }}</b></td><td>{{ a.actor or "" }}</td><td class="mono">{{ a.actor_ip or "" }}</td><td>{{ a.detail or "" }}</td></tr>{% endfor %}
+{% if log %}<section class="section"><h2>Recovery log <span class="count">{{ log|length }}</span></h2><div class="panel"><table><thead><tr><th>When (<span data-tz>UTC</span>)</th><th>Action</th><th>Who</th><th>From IP</th><th>Detail</th></tr></thead><tbody>
+{% for a in log %}<tr><td class="when"><time datetime="{{ a.created_at }}">{{ a.created_at[:19]|replace("T", " ") }}</time></td><td><b>{{ a.action }}</b></td><td>{{ a.actor or "" }}</td><td class="mono">{{ a.actor_ip or "" }}</td><td>{{ a.detail or "" }}</td></tr>{% endfor %}
 </tbody></table></div></section>{% endif %}
 {% if archived %}
 <section class="section"><h2>Archived summary</h2><p class="muted" style="margin:0">Laravel pruned the original run, so its timeline and payloads are gone. This summary stays in the history table.</p></section>

@@ -1498,3 +1498,21 @@ async fn the_retention_note_loads_into_itself() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn pages_mark_their_times_and_serve_the_preferences_script() {
+    let p = panel();
+    let runs = p.handle(get("/runs", "127.0.0.1")).await.body;
+    assert!(runs.contains("/workflows/assets/lens.js"));
+    assert!(
+        runs.contains("<time datetime=\"2026-12-02T03:00:00Z\">2026-12-02 03:00:00</time>"),
+        "{runs}"
+    );
+    assert!(runs.contains("data-pref=\"theme\"") && runs.contains("data-pref=\"zone\""));
+    // The date filters are applied in UTC whatever the display shows.
+    assert!(runs.contains("From (UTC)"));
+    let script = p.handle(get("/assets/lens.js", "127.0.0.1")).await;
+    assert_eq!(script.status, 200);
+    assert_eq!(script.content_type, "text/javascript; charset=utf-8");
+    assert!(script.body.contains("lens-theme"));
+}

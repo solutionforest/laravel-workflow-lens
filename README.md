@@ -168,6 +168,12 @@ On the Runs page, **CSV** and **JSON** download the runs matching the current fi
 
 History is kept forever unless you set **History retention** in Settings (7 to 3650 days). A daily task then permanently deletes this dashboard's archived run summaries older than that. It never touches your workflow tables, the recovery log, or metrics. Export first if you need a copy.
 
+## Display and Keyboard
+
+The footer switches the **theme** (auto follows your system) and **time** display (UTC or your browser's timezone; hover a time for UTC). Both are remembered in your browser only. Date filters, charts, alerts, and exports stay in UTC.
+
+`/` jumps to the search box, `j` and `k` move through a table of runs, and `Enter` opens the selected one.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

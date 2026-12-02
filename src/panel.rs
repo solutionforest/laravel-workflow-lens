@@ -267,6 +267,11 @@ impl Panel {
                 content_type: "text/javascript; charset=utf-8",
                 body: include_str!("htmx.min.js").to_owned(),
             },
+            ("GET" | "HEAD", ["assets", "lens.js"]) => Resp {
+                status: 200,
+                content_type: "text/javascript; charset=utf-8",
+                body: include_str!("../assets/lens.js").to_owned(),
+            },
             ("GET" | "HEAD", ["assets", "lens.css"]) => Resp {
                 status: 200,
                 content_type: "text/css; charset=utf-8",

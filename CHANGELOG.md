@@ -10,6 +10,7 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 - A custom `settings_path` set through the provider is now honored by scheduled tasks (alerts) in processes that mount no routes.
 
 ### Added
+- Dark theme (auto, light, dark), UTC or local time display, and keyboard shortcuts (`/` search, `j`/`k` move, `Enter` open). Preferences are stored in the browser.
 - Export run history as CSV or JSON from the Runs page (current filter, newest 50,000; operators only; spreadsheet formulas neutralized).
 - Optional history retention (off by default, 7–3650 days), pruned daily. `Settings` gains `history_retention_days`; with manual wiring, schedule `history::prune_expired`.
 - Alerts: per-workflow failure-rate and p95 limits, a generic `https` webhook, and PagerDuty (Events API v2). `AlertSettings` gains `webhook_url`, `pagerduty_key`, `workflow_rules`; `Snapshot` gains `workflows`.
