@@ -7,6 +7,7 @@ pub mod panel;
 pub mod rules;
 pub mod settings;
 pub mod source;
+pub mod timeline;
 
 pub use panel::{Panel, Req, Resp};
 pub use rules::{Action, Rule, Settings};

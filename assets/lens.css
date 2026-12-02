@@ -137,3 +137,16 @@ pre { font: 12px/1.6 var(--mono); background: var(--soft); border: 1px solid var
   .head { padding: 36px var(--px) 28px }
   th, td { padding: 12px 14px }
 }
+
+/* Run timeline */
+.axis { font: 12px/1 var(--mono); color: var(--faint) }
+.live { color: var(--accent); text-transform: uppercase; letter-spacing: .08em }
+.track { height: 6px; background: var(--line); margin: 8px 0 2px; overflow: hidden }
+.track i { display: block; height: 100%; background: #a3a3a3 }
+.s-completed .track i { background: #10b981 } .s-failed .track i { background: var(--accent) } .s-pending.active .track i { background: #f59e0b }
+.step.active { box-shadow: inset 3px 0 0 #f59e0b }
+.state { font-size: 13px; margin-top: 6px }
+.step.upcoming { color: var(--faint) }
+/* A fixed status column keeps every track the same width, so bars share one time axis. */
+.step { grid-template-columns: 36px minmax(0, 1fr) 112px }
+.step > .pill { justify-self: end }

@@ -21,7 +21,7 @@ with sync_playwright() as p:
     page.goto(BASE); page.wait_for_selector(".cards"); shot("1-dashboard")
     page.goto(BASE + "/catalog"); shot("2-workflows")
     page.goto(BASE + "/runs"); shot("2-runs")
-    page.goto(BASE + "/runs?status=failed"); page.click("tbody tr a"); shot("3-failed-run")
+    page.goto(BASE + "/runs?status=failed&workflow=order.fulfil"); page.click("tbody tr a"); shot("3-failed-run")
     open("gateway-is-back", "w").close()
     page.click("button:has-text('Retry')"); page.wait_for_selector("text=retry: done"); shot("4-after-retry")
     failed_url = page.url.removesuffix("/retry")

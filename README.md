@@ -23,9 +23,16 @@ workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", featu
 - **Dashboard**: counts per status over the latest 1000 runs, plus overdue runs (wake time passed over a minute ago). Refreshes every 3 seconds.
 - **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
 - **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
-- **Run detail**: the timeline of steps, sleeps and waits with tries, output and errors.
+- **Run detail**: a time-scaled timeline of steps, sleeps and waits. See [Run timeline](#run-timeline).
 - **Actions** (Phase 2, off while read-only): **Retry** a failed run, **Cancel** an unfinished run, **Resume** a waiting token with a JSON value, plus bulk retry/cancel from the Runs list. Each asks for confirmation.
 - **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-lens.json`, no restart needed.
+
+## Run timeline
+Each entry has a bar showing when it ran, with its duration and tries. Unfinished runs refresh every 3 seconds (paused while you type a resume value). The entry a run is stopped on says what it is doing: a sleep countdown, how long a wait has been open and when it times out, or when the next retry is due.
+
+**Expected path**: the latest completed run of the same workflow is the reference. Entries this run has not reached are greyed (`expected`, or `not run` once the run ends). A run that branches differently may not follow it, and there is no reference until one run completes, or after it is pruned.
+
+Limits that come from the framework: a step is recorded only when it returns, fails or schedules a retry, so a step that is executing right now has no bar yet. `workflow::find` does not expose step output. A manual Retry deletes the failed step's record, so its earlier attempts leave the timeline.
 
 ## Retained run history
 
@@ -58,7 +65,7 @@ Actions are disabled while **read-only** is on, which is the default; turn it of
 - Bulk actions cover cancel and retry, up to 200 runs per request.
 
 ## Screenshots
-Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py` regenerates them.
+Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py` and `shoot_timeline.py` regenerate them.
 
 ### Dashboard
 ![Dashboard](docs/screenshots/1-dashboard.png)
@@ -68,6 +75,13 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ![Runs](docs/screenshots/2-runs.png)
 ### A failed run
 ![Failed run](docs/screenshots/3-failed-run.png)
+### Timeline: waiting to retry
+![Live retry](docs/screenshots/9-timeline-live-retry.png)
+### Timeline: sleeping
+![Sleeping](docs/screenshots/10-timeline-sleeping.png)
+### Timeline: failed, then retried
+![Failed](docs/screenshots/11-timeline-failed.png)
+![After retry](docs/screenshots/12-timeline-after-retry.png)
 ### A run waiting for input
 ![Waiting run](docs/screenshots/5-waiting-run.png)
 ### Settings
