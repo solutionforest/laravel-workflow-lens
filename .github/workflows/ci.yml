@@ -23,7 +23,7 @@ jobs:
     name: lint (fmt, clippy, rustdoc)
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -40,7 +40,7 @@ jobs:
   test:
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       # Unit, integration and doc tests; the doc tests compile the documented setup.
       - run: cargo test --features sqlite
@@ -51,7 +51,7 @@ jobs:
     name: msrv (rust 1.99)
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Keep in step with `rust-version` in Cargo.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -63,7 +63,7 @@ jobs:
     name: dependencies (cargo-deny)
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
@@ -79,6 +79,6 @@ jobs:
       matrix:
         image: ["postgres:16", "mysql:8", "mariadb:10.11"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: scripts/ci-database.sh ${{ matrix.image }}
