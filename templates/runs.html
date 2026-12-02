@@ -29,6 +29,11 @@
 <script>function wfBulk(a){var ids=[].map.call(document.querySelectorAll('.wf-sel:checked'),function(c){return c.value}).join(',');if(!ids){return false}
 document.getElementById('wf-action').value=a;document.getElementById('wf-ids').value=ids;htmx.trigger('#wf-bulk','submit');return false}</script>
 {% endif %}
+{% if not read_only and (workflow or search or from or through) %}
+<form class="row" style="margin-bottom:14px" hx-post="{{ base }}/matching" hx-target="body">
+<input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="workflow" value="{{ workflow }}"><input type="hidden" name="from" value="{{ from }}"><input type="hidden" name="through" value="{{ through }}"><input type="hidden" name="search" value="{{ search }}">
+<span class="mono faint">All runs matching this filter</span><button name="action" value="retry">Retry all…</button><button class="danger" name="action" value="cancel">Cancel all…</button></form>
+{% endif %}
 <div {% if number == 1 %}hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&amp;{{ filters }}" hx-trigger="every 3s [!document.querySelector('.wf-sel:checked') && !document.activeElement.closest('.filters, .pagination')]" hx-swap="innerHTML"{% endif %}>{% include "rows.html" %}</div>
 </section>
 {% endblock %}

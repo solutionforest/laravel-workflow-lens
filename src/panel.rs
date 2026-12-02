@@ -9,6 +9,7 @@ use std::sync::{Arc, RwLock};
 use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
+use crate::actions::{self, Done};
 use crate::failures;
 use crate::metrics;
 use crate::paused;
@@ -20,7 +21,7 @@ use crate::rules::{
 };
 use crate::settings::SettingsStore;
 use crate::source::{
-    AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
+    BulkRequest, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
 };
 use crate::timeline;
 use crate::trace;
@@ -30,14 +31,18 @@ const PAGE: usize = 50;
 /// Most runs one bulk or group action touches.
 const BULK: usize = 200;
 const MAX_VIEWS: usize = 30;
+/// Most runs one "all matching" action touches.
+const MATCHING: usize = 10_000;
+
+struct Matching {
+    action: String,
+    ids: Vec<String>,
+    capped: bool,
+    fields: BTreeMap<&'static str, String>,
+    filter: String,
+}
 /// Three missed five-minute schedules.
 const STALE_RECOVER_MS: i64 = 15 * 60 * 1000;
-
-struct Done {
-    applied: bool,
-    queued: bool,
-    problem: Option<String>,
-}
 
 /// One request, as the panel sees it: independent of any web framework.
 #[derive(Debug, Clone)]
@@ -142,6 +147,7 @@ impl Panel {
                 include_str!("../templates/workflows.html"),
             ),
             ("runs.html", include_str!("../templates/runs.html")),
+            ("bulk.html", include_str!("../templates/bulk.html")),
             ("run.html", include_str!("../templates/run.html")),
             ("metrics.html", include_str!("../templates/metrics.html")),
             ("settings.html", include_str!("../templates/settings.html")),
@@ -221,6 +227,10 @@ impl Panel {
             ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
             ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
             ("POST", ["recover"]) => self.recover(req, settings).await,
+            ("POST", ["matching"]) => self.matching_preview(req, settings, None).await,
+            ("POST", ["matching", "start"]) => self.matching_start(req, settings).await,
+            ("GET" | "HEAD", ["bulk", id]) => self.bulk_page(id, None, settings).await,
+            ("POST", ["bulk", id, "cancel"]) => self.bulk_stop(req, id, settings).await,
             ("POST", ["views"]) => self.save_view(req, settings, false).await,
             ("POST", ["views", "delete"]) => self.save_view(req, settings, true).await,
             ("GET" | "HEAD", ["runs"]) => self.runs(req, false, None, settings).await,
@@ -450,7 +460,17 @@ impl Panel {
             match self.source.requeue(&run.id).await {
                 Ok(true) => {
                     queued += 1;
-                    problem = problem.or(self.record(&run.id, "recover", None, req).await.err());
+                    let ip = req.ip.to_string();
+                    let who = actions::Who {
+                        ip: &ip,
+                        name: req.actor.name.as_deref(),
+                    };
+                    problem =
+                        problem.or(
+                            actions::record(&*self.source, &run.id, "recover", None, &who)
+                                .await
+                                .err(),
+                        );
                 }
                 Ok(false) => left += 1,
                 Err(e) => {
@@ -469,66 +489,21 @@ impl Panel {
         self.dashboard(Some(note), settings).await
     }
 
-    async fn record(
-        &self,
-        run_id: &str,
-        action: &str,
-        detail: Option<String>,
-        req: &Req,
-    ) -> Result<(), String> {
-        self.source
-            .audit(AuditEntry {
-                run_id: run_id.to_owned(),
-                action: action.to_owned(),
-                actor_ip: req.ip.to_string(),
-                actor: req.actor.name.clone(),
-                detail,
-            })
-            .await
-            .map_err(|e| format!("not written to the audit log: {e}"))
-    }
-
-    /// Run one action, remembering it. A retry deletes the failed step, so what it said is read
-    /// first and kept in the audit log. The second value reports a follow-up that went wrong.
-    async fn perform(&self, action: &str, id: &str, req: &Req) -> Result<Done, String> {
-        let detail = match action {
-            "retry" => self.source.run(id).await?.map(|(_, steps)| {
-                steps
-                    .iter()
-                    .filter(|s| s.status == "failed")
-                    .map(|s| {
-                        format!(
-                            "step `{}` had failed after {} {}: {}",
-                            s.name,
-                            s.tries,
-                            if s.tries == 1 { "try" } else { "tries" },
-                            s.error.as_deref().unwrap_or("no error recorded")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }),
-            "resume" => req
-                .form
-                .get("token")
-                .map(|t| format!("token `{}`", t.trim())),
-            _ => None,
+    /// Run one action for the person making this request.
+    async fn perform(&self, kind: &str, id: &str, req: &Req) -> Result<Done, String> {
+        let field = |key| req.form.get(key).map_or("", String::as_str);
+        let action = actions::Action {
+            kind,
+            run_id: id,
+            token: field("token"),
+            value: field("value"),
+            context: None,
         };
-        let mut done = Done {
-            applied: self.do_action(action, id, req).await?,
-            queued: false,
-            problem: None,
+        let who = actions::Who {
+            ip: &req.ip.to_string(),
+            name: req.actor.name.as_deref(),
         };
-        if done.applied {
-            done.problem = self.record(id, action, detail, req).await.err();
-            if action == "retry" {
-                match self.source.requeue(id).await {
-                    Ok(queued) => done.queued = queued,
-                    Err(e) => done.problem = Some(format!("could not queue it now: {e}")),
-                }
-            }
-        }
-        Ok(done)
+        actions::perform(&*self.source, action, &who).await
     }
 
     async fn apply_many(&self, action: &str, ids: &[&str], req: &Req) -> String {
@@ -614,6 +589,190 @@ impl Panel {
                 (note, live.views.clone())
             }
             Err(e) => (format!("Could not save: {e}"), live.views.clone()),
+        }
+    }
+
+    /// The runs a filter selects that `action` could change, newest first, and whether there were
+    /// more than [`MATCHING`]. Archived runs are summaries only, so they are never selected.
+    async fn matching(&self, req: &Req) -> Result<Matching, Resp> {
+        let field = |key| req.form.get(key).map_or("", String::as_str).trim();
+        let action = field("action");
+        let eligible: &[&str] = match action {
+            "retry" => &["failed"],
+            "cancel" => &["pending", "running", "waiting"],
+            _ => return Err(Resp::text(400, "bulk supports cancel and retry")),
+        };
+        let typed = query::parse(field("search")).map_err(|e| Resp::text(400, &e))?;
+        let date = |key| match field(key) {
+            "" => Ok(None),
+            value => value
+                .parse::<Date>()
+                .map(Some)
+                .map_err(|_| Resp::text(400, "Dates must use YYYY-MM-DD.")),
+        };
+        let (from, through) = (
+            typed.from.or(date("from")?),
+            typed.through.or(date("through")?),
+        );
+        let workflow = typed
+            .workflow
+            .clone()
+            .or_else(|| Some(field("workflow").to_owned()).filter(|w| !w.is_empty()));
+        // Without a filter this would mean every run there is.
+        if workflow.is_none()
+            && from.is_none()
+            && through.is_none()
+            && typed.text.is_empty()
+            && typed.attributes.is_empty()
+        {
+            return Err(Resp::text(
+                400,
+                "Narrow the runs first: by workflow, date, attribute or search.",
+            ));
+        }
+        let wanted = typed
+            .status
+            .clone()
+            .or_else(|| Some(field("status").to_owned()).filter(|s| !s.is_empty()));
+        let mut ids = Vec::new();
+        for status in eligible {
+            if wanted.as_deref().is_some_and(|wanted| wanted != *status) {
+                continue;
+            }
+            let rows = self
+                .source
+                .history(HistoryQuery {
+                    runs: RunQuery {
+                        status: Some((*status).to_owned()),
+                        workflow: workflow.clone(),
+                        limit: MATCHING + 1,
+                    },
+                    from,
+                    through,
+                    search: typed.text.clone(),
+                    attributes: typed.attributes.clone(),
+                    offset: 0,
+                })
+                .await
+                .map_err(|e| Resp::text(500, &e))?;
+            ids.extend(
+                rows.into_iter()
+                    .filter(|row| row.archived_steps.is_none())
+                    .map(|row| row.run.id),
+            );
+        }
+        let capped = ids.len() > MATCHING;
+        ids.truncate(MATCHING);
+        let fields: BTreeMap<&str, String> = ["status", "workflow", "from", "through", "search"]
+            .into_iter()
+            .map(|key| (key, field(key).to_owned()))
+            .collect();
+        let filter = fields
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| {
+                if *k == "search" {
+                    v.clone()
+                } else {
+                    format!("{k}:{v}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(Matching {
+            action: action.to_owned(),
+            ids,
+            capped,
+            fields,
+            filter,
+        })
+    }
+
+    async fn matching_preview(&self, req: &Req, settings: &Settings, note: Option<&str>) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        let found = match self.matching(req).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        let what = if found.action == "retry" {
+            "failed"
+        } else {
+            "unfinished"
+        };
+        self.render(
+            "bulk.html",
+            context! {
+                base => self.base(), page => "runs", note, progress => (),
+                title => format!("{} matching runs", if found.action == "retry" { "Retry" } else { "Cancel" }),
+                preview => context! {
+                    action => found.action, what, count => found.ids.len(), capped => found.capped,
+                    filter => found.filter, fields => found.fields,
+                },
+            },
+        )
+    }
+
+    async fn matching_start(&self, req: &Req, settings: &Settings) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        let found = match self.matching(req).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        let expected: usize = req
+            .form
+            .get("expected")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        // Never change more runs than the number the operator agreed to.
+        if found.ids.is_empty() || found.ids.len() > expected {
+            return self
+                .matching_preview(
+                    req,
+                    settings,
+                    Some("The matching runs changed. Check the number and confirm again."),
+                )
+                .await;
+        }
+        let request = BulkRequest {
+            action: found.action,
+            ids: found.ids,
+            actor_ip: req.ip.to_string(),
+            actor: req.actor.name.clone(),
+        };
+        match self.source.bulk_start(request).await {
+            Ok(Some(id)) => self.bulk_page(&id, Some("Started."), settings).await,
+            Ok(None) => Resp::text(501, "Bulk actions need a queue this source doesn't have."),
+            Err(e) => Resp::text(500, &format!("could not start: {e}")),
+        }
+    }
+
+    async fn bulk_page(&self, id: &str, note: Option<&str>, settings: &Settings) -> Resp {
+        match self.source.bulk_progress(id).await {
+            Ok(Some(progress)) => self.render(
+                "bulk.html",
+                context! {
+                    base => self.base(), page => "runs", note, preview => (), id,
+                    title => format!("Bulk: {}", progress.title), progress,
+                    read_only => settings.read_only,
+                },
+            ),
+            Ok(None) => Resp::text(404, "Not Found"),
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    async fn bulk_stop(&self, req: &Req, id: &str, settings: &Settings) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        match self.source.bulk_cancel(id).await {
+            Ok(true) => self.bulk_page(id, Some("Stopping."), settings).await,
+            Ok(false) => Resp::text(404, "Not Found"),
+            Err(e) => Resp::text(500, &e),
         }
     }
 
@@ -934,30 +1093,6 @@ impl Panel {
                 "Read-only mode: turn it off in Settings to run actions.",
             )
         })
-    }
-
-    async fn do_action(&self, action: &str, id: &str, req: &Req) -> Result<bool, String> {
-        match action {
-            "cancel" => self.source.cancel(id, "cancelled from workflow-lens").await,
-            "retry" => self.source.retry(id).await,
-            "resume" => {
-                let token = req.form.get("token").map_or_default(String::as_str).trim();
-                let value = req
-                    .form
-                    .get("value")
-                    .map(String::as_str)
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or("null");
-                if token.is_empty() {
-                    return Err("a token is required".into());
-                }
-                if serde_json::from_str::<serde_json::Value>(value).is_err() {
-                    return Err("the value must be valid JSON, e.g. true or \"approved\"".into());
-                }
-                self.source.resume(token, value).await
-            }
-            _ => Err(format!("unknown action `{action}`")),
-        }
     }
 
     async fn act(&self, req: &Req, settings: &Settings, id: &str, action: &str) -> Resp {

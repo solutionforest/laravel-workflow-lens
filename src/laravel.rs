@@ -13,6 +13,7 @@ use laravel::view::Html;
 use laravel::workflow::{self, RunId};
 
 use crate::audit;
+use crate::bulk;
 use crate::history;
 use crate::metrics;
 use crate::panel::{Panel, Req};
@@ -22,9 +23,9 @@ use crate::queues::{QueueFacts, Sizes};
 use crate::rules::{Actor, Settings};
 use crate::settings::{FileSettings, SettingsStore};
 use crate::source::{
-    AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, MetricSeries,
-    PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow,
-    WORKFLOW_SAMPLE, WorkflowSummary,
+    AuditEntry, AuditRow, BoxFuture, BulkProgress, BulkRequest, Failure, Failures, HistoryQuery,
+    HistoryRow, MetricSeries, PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source,
+    SourceResult, StepRow, WORKFLOW_SAMPLE, WorkflowSummary,
 };
 use crate::workers;
 
@@ -108,6 +109,7 @@ pub fn mount(route: &mut Router, config: Config) {
 ///
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn SettingsStore>) {
+    use_tables(&config);
     let _ = WAITS_TABLE.set(config.waits_table);
     let panel = Panel::new(
         &config.prefix,
@@ -146,6 +148,7 @@ struct PostForm {
     heartbeat_max_age_minutes: Option<String>,
     cooldown_minutes: Option<String>,
     rules: Option<String>,
+    expected: Option<String>,
     trace_url: Option<String>,
     name: Option<String>,
     show_payloads: Option<String>,
@@ -185,6 +188,7 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
         ("heartbeat_max_age_minutes", form.heartbeat_max_age_minutes),
         ("cooldown_minutes", form.cooldown_minutes),
         ("rules", form.rules),
+        ("expected", form.expected),
         ("trace_url", form.trace_url),
         ("name", form.name),
         ("token", form.token),
@@ -302,8 +306,15 @@ pub(crate) const COLUMNS: [&str; 7] = [
     "finished_at",
 ];
 
+/// The runs and steps tables, also for processes that serve no routes, such as queue workers.
+static TABLES: OnceLock<(String, String)> = OnceLock::new();
+
+pub(crate) fn use_tables(config: &Config) {
+    let _ = TABLES.set((config.runs_table.clone(), config.steps_table.clone()));
+}
+
 fn table() -> &'static str {
-    PANEL.get().map_or("workflow_runs", |p| p.runs_table())
+    TABLES.get().map_or("workflow_runs", |t| &t.0)
 }
 
 pub(crate) fn runs_table() -> &'static str {
@@ -321,7 +332,7 @@ pub(crate) fn active_settings() -> Settings {
 }
 
 fn steps_table() -> &'static str {
-    PANEL.get().map_or("workflow_steps", |p| p.steps_table())
+    TABLES.get().map_or("workflow_steps", |t| &t.1)
 }
 
 fn waits_table() -> &'static str {
@@ -675,6 +686,25 @@ impl Source for DbSource {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    fn bulk_start(&self, request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async move {
+            bulk::start(request)
+                .await
+                .map(Some)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn bulk_progress(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        let id = id.to_owned();
+        Box::pin(async move { bulk::progress(&id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn bulk_cancel(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let id = id.to_owned();
+        Box::pin(async move { bulk::cancel(&id).await.map_err(|e| e.to_string()) })
     }
 
     fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
@@ -1047,6 +1077,56 @@ mod tests {
 
             // Cancel goes through the framework.
             assert!(ok(DbSource.cancel(&waiting, "test").await)?);
+            Ok(())
+        })
+        .await
+    }
+
+    /// A bulk action is a framework job batch: it acts on each run, audits it, and reports done.
+    #[tokio::test]
+    async fn a_bulk_retry_runs_as_a_job_batch() -> laravel::Result<()> {
+        let (builder, _guard) = test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || {
+            test_db::fresh().await?;
+            test_db::queue_tables().await?;
+            audit::migrate(&db::default_connection()?).await
+        })
+        .await?;
+        GATEWAY_UP.store(false, Ordering::SeqCst);
+        let first = app.workflow(Charge).await.id().to_string();
+        let second = app.workflow(Charge).await.id().to_string();
+        GATEWAY_UP.store(true, Ordering::SeqCst);
+
+        app.scope(async || {
+            let request = BulkRequest {
+                action: "retry".into(),
+                // An unknown run is skipped, not an error.
+                ids: vec![first.clone(), second.clone(), RunId::generate().to_string()],
+                actor_ip: "::1".into(),
+                actor: Some("ops@example.com".into()),
+            };
+            let id = ok(DbSource.bulk_start(request).await)?.expect("a batch");
+            let progress = ok(DbSource.bulk_progress(&id).await)?.expect("our batch");
+            assert_eq!(progress.title, "retry 3 runs");
+            assert!(
+                progress.finished && progress.failed_jobs == 0,
+                "{progress:?}"
+            );
+            for run in [&first, &second] {
+                let (run_row, _) = ok(DbSource.run(run).await)?.expect("the run");
+                assert_eq!(run_row.status, "completed");
+                let log = ok(DbSource.audit_log(run).await)?;
+                assert_eq!(log.len(), 1);
+                assert_eq!(log[0].actor.as_deref(), Some("ops@example.com"));
+                let detail = log[0].detail.as_deref().unwrap_or_default();
+                assert!(detail.starts_with("bulk: step `charge card`"), "{detail}");
+            }
+            // The app's own batches, and nonsense, are not ours to show or stop.
+            assert!(ok(DbSource.bulk_progress("nonsense").await)?.is_none());
+            assert!(!ok(DbSource
+                .bulk_cancel(&RunId::generate().to_string())
+                .await)?);
             Ok(())
         })
         .await

@@ -11,6 +11,10 @@ mod schema {
     laravel::workflow::tables!();
 }
 
+mod queue_schema {
+    laravel::queue::tables!();
+}
+
 /// One database test at a time: a server database is shared between them.
 static LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -51,6 +55,15 @@ pub(crate) async fn reset(connection: &AnyConnection) -> laravel::Result<()> {
         connection.schema().drop_if_exists(table).await?;
     }
     connection.transaction(schema::migrate).await
+}
+
+/// Fresh queue tables, which job batches need.
+pub(crate) async fn queue_tables() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    for table in ["jobs", "failed_jobs", "job_batches", "job_batch_outcomes"] {
+        connection.schema().drop_if_exists(table).await?;
+    }
+    connection.transaction(queue_schema::migrate).await
 }
 
 pub(crate) async fn fresh() -> laravel::Result<()> {

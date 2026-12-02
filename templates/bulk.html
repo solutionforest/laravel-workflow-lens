@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block body %}
+<section class="head"><p class="eyebrow"><a href="{{ base }}/runs">Runs</a> / Bulk action</p><h1>{{ title }}</h1></section>
+<section class="section">
+{% if note %}<div class="notice">{{ note }}</div>{% endif %}
+{% if preview %}
+<p><b>{{ preview.count }}</b> {{ preview.what }} {{ "run matches" if preview.count == 1 else "runs match" }} <code>{{ preview.filter }}</code>.{% if preview.capped %} Only the newest {{ preview.count }} are included.{% endif %}</p>
+{% if preview.count %}<p class="muted">The work runs on your queue in batches of 100. You can stop it; runs already done stay done.</p>
+<form class="row" hx-post="{{ base }}/matching/start" hx-target="body" hx-confirm="{{ preview.action|title }} {{ preview.count }} runs?">
+<input type="hidden" name="action" value="{{ preview.action }}"><input type="hidden" name="expected" value="{{ preview.count }}">
+{% for k, v in preview.fields|items %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<button class="{{ 'danger' if preview.action == 'cancel' else 'primary' }}">{{ preview.action|title }} {{ preview.count }} runs</button><a class="btn" href="{{ base }}/runs">Back</a></form>
+{% else %}<a class="btn" href="{{ base }}/runs">Back</a>{% endif %}
+{% elif progress %}
+<div id="bulk"{% if not progress.finished and not progress.cancelled %} hx-get="{{ base }}/bulk/{{ id }}" hx-trigger="every 2s" hx-select="#bulk" hx-target="this" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
+<p><b>{% if progress.cancelled %}Stopped{% elif progress.finished %}Finished{% else %}Working{% endif %}</b> · {{ progress.percent }}%</p>
+<div class="track" style="height:10px"><i style="width:{{ progress.percent }}%;background:#10b981"></i></div>
+{% if progress.failed_jobs %}<p class="errtext">{{ progress.failed_jobs }} batch(es) had a run that could not be done. See your failed jobs.</p>{% endif %}
+{% if not progress.cancelled and not progress.finished and not read_only %}<p><button class="danger" hx-post="{{ base }}/bulk/{{ id }}/cancel" hx-target="body" hx-confirm="Stop this bulk action?">Stop</button></p>{% endif %}
+</div>
+<p class="muted">Needs a queue worker. Each changed run is in its recovery log.</p>
+{% endif %}
+</section>
+{% endblock %}

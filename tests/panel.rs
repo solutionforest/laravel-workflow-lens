@@ -3,7 +3,9 @@
 use laravel_workflow_lens::payload::Payload;
 
 use laravel_workflow_lens::queues::QueueFacts;
-use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
+use laravel_workflow_lens::source::{
+    AuditEntry, BoxFuture, BulkProgress, BulkRequest, HistoryRow, RunDetail, SourceResult,
+};
 use laravel_workflow_lens::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -1232,4 +1234,136 @@ async fn failures_and_run_pages_show_the_version_escaped() {
         .await
         .body;
     assert!(!plain.contains("Ended on version"));
+}
+
+/// The fake runs plus a recorded bulk queue.
+#[derive(Default)]
+struct Bulky(Arc<Mutex<Vec<BulkRequest>>>);
+
+impl Source for Bulky {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move { base().run(&id).await })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn bulk_start(&self, request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        self.0.lock().unwrap().push(request);
+        Box::pin(async { Ok(Some("b1".into())) })
+    }
+    fn bulk_progress(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        let found = (id == "b1").then(|| BulkProgress {
+            title: "retry 1 runs".into(),
+            percent: 40,
+            failed_jobs: 0,
+            finished: false,
+            cancelled: false,
+        });
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+fn bulky(read_only: bool) -> (Panel, Arc<Mutex<Vec<BulkRequest>>>) {
+    let source = Bulky::default();
+    let log = source.0.clone();
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            read_only,
+            ..Settings::default()
+        })
+        .unwrap();
+    let panel = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(source),
+        Box::new(store),
+    );
+    (panel, log)
+}
+
+#[tokio::test]
+async fn all_matching_shows_the_count_first_and_starts_only_what_was_agreed() {
+    let (p, log) = bulky(false);
+    let form = [("action", "retry"), ("workflow", "order")];
+    let preview = p.handle(act("/matching", &form, true)).await.body;
+    assert!(preview.contains("<b>1</b> failed run matches"), "{preview}");
+    assert!(log.lock().unwrap().is_empty(), "a preview changes nothing");
+
+    // Fewer agreed than match now: nothing starts.
+    let mut start = form.to_vec();
+    start.push(("expected", "0"));
+    let body = p.handle(act("/matching/start", &start, true)).await.body;
+    assert!(body.contains("confirm again") && log.lock().unwrap().is_empty());
+
+    start[2] = ("expected", "1");
+    let body = p.handle(act("/matching/start", &start, true)).await.body;
+    assert!(body.contains("Started.") && body.contains("40%"), "{body}");
+    let started = log.lock().unwrap().clone();
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].action, "retry");
+    assert_eq!(started[0].ids, ["bbbbbbbb-2"]);
+
+    // Cancel selects only unfinished runs.
+    let form = [("action", "cancel"), ("search", "workflow:*")];
+    let cancel = p.handle(act("/matching", &form, true)).await.body;
+    assert!(
+        cancel.contains("<b>1</b> unfinished run matches"),
+        "{cancel}"
+    );
+}
+
+#[tokio::test]
+async fn all_matching_needs_a_filter_and_is_guarded() {
+    let (p, log) = bulky(false);
+    for form in [
+        vec![("action", "cancel")],
+        vec![("action", "cancel"), ("status", "waiting")],
+    ] {
+        let r = p.handle(act("/matching", &form, true)).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+    }
+    let form = [
+        ("action", "retry"),
+        ("workflow", "order"),
+        ("expected", "9"),
+    ];
+    assert_eq!(
+        p.handle(act("/matching/start", &form, false)).await.status,
+        403
+    );
+    let (locked, locked_log) = bulky(true);
+    assert_eq!(
+        locked
+            .handle(act("/matching/start", &form, true))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        locked
+            .handle(act("/bulk/b1/cancel", &[], true))
+            .await
+            .status,
+        403
+    );
+    let mut viewer = act("/matching/start", &form, true);
+    viewer.actor = Actor::viewer("v");
+    assert_eq!(p.handle(viewer).await.status, 403);
+    assert!(log.lock().unwrap().is_empty() && locked_log.lock().unwrap().is_empty());
+    assert_eq!(p.handle(get("/bulk/other", "127.0.0.1")).await.status, 404);
 }

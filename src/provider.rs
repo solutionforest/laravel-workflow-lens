@@ -28,7 +28,7 @@ use laravel::http::Request;
 use laravel::time::ToSpan;
 use std::sync::Arc;
 
-use crate::laravel::{Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate};
+use crate::laravel::{Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate, use_tables};
 use crate::{alerts, audit, history, workers};
 
 /// The Workflow Lens service provider. Every option has a default, so `WorkflowLens::new()` is a
@@ -166,6 +166,7 @@ impl WorkflowLens {
 impl ServiceProvider for WorkflowLens {
     fn register(&self, app: &mut Registrar) {
         let config = self.config(app);
+        use_tables(&config);
 
         app.migrations()
             .add(laravel::db::migrations!("database/migrations"));

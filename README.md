@@ -141,6 +141,12 @@ providers.add(WorkflowLens::new().version(env!("GIT_SHA"))); // or set APP_VERSI
 
 **Failures** then shows how many runs of each group failed on which version, so a bad deploy stands out. The name comes from the process that ran the last step, so queue workers must get it. It is stored with run history (run `migrate` after upgrading); runs finished before that have no version.
 
+## Bulk Actions by Filter
+
+Filter the Runs page, then choose **Retry all…** or **Cancel all…**. You see how many runs match before anything changes, and if more match by the time you confirm, you are asked again. The work runs as a Laravel Rust job batch on your default queue (100 runs per job, 10,000 per action), with a progress bar and **Stop**. Each changed run is recorded in its recovery log.
+
+It needs a queue worker and the `job_batches` table from `laravel::queue::tables!()`. A filter is required, and archived runs are never included. Turning on read-only stops new bulk actions but not one already queued: use **Stop** for that.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

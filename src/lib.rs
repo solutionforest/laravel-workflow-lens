@@ -74,9 +74,12 @@
 //!
 //! With `default-features = false`, [`Panel`] is a framework-independent handler over any
 //! [`source::Source`]: pass a [`Req`], receive a [`Resp`].
+mod actions;
 pub mod alerts;
 #[cfg(feature = "laravel")]
 pub mod audit;
+#[cfg(feature = "laravel")]
+mod bulk;
 pub mod failures;
 #[cfg(feature = "laravel")]
 pub mod history;

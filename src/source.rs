@@ -141,6 +141,34 @@ pub struct AuditRow {
     pub created_at: String,
 }
 
+/// Runs one bulk action should change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkRequest {
+    /// `retry` or `cancel`.
+    pub action: String,
+    /// The runs, fixed when the operator confirmed.
+    pub ids: Vec<String>,
+    /// Where the request came from.
+    pub actor_ip: String,
+    /// Who asked, when an authorization gate names them.
+    pub actor: Option<String>,
+}
+
+/// How far a bulk action has come.
+#[derive(Debug, Clone, Serialize)]
+pub struct BulkProgress {
+    /// Such as `retry 250 runs`.
+    pub title: String,
+    /// 0 to 100.
+    pub percent: u8,
+    /// Batches in which a run could not be done.
+    pub failed_jobs: u64,
+    /// Nothing is left to do.
+    pub finished: bool,
+    /// It was stopped.
+    pub cancelled: bool,
+}
+
 /// Which runs to list.
 #[derive(Debug, Clone, Default)]
 pub struct RunQuery {
@@ -419,6 +447,21 @@ pub trait Source: Send + Sync + 'static {
     /// they show, so no run is missed however many have lost their lease.
     fn lease_lost(&self, _ids: Vec<String>) -> BoxFuture<'_, SourceResult<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Hand a bulk action to background workers. `Ok(None)`: this source can't.
+    fn bulk_start(&self, _request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// `Ok(None)`: no bulk action has this ID.
+    fn bulk_progress(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Stop a bulk action. `Ok(false)`: no bulk action has this ID.
+    fn bulk_cancel(&self, _id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
     }
 
     /// Remember an operator action. Does nothing where there is nowhere to keep it.
