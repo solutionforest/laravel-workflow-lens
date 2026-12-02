@@ -484,6 +484,10 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         assert!(home.text().contains("Follow a workflow"));
+        assert!(
+            home.text()
+                .contains("https://flow-explainer.laravel.cloud/")
+        );
 
         // Workflow Lens screens + Prometheus are publicly readable.
         app.get("/workflows").await.assert_ok();
