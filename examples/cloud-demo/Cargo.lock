@@ -2219,6 +2219,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "laravel-workflow-lens"
+version = "0.2.4"
+dependencies = [
+ "jiff 1.1.0",
+ "laravel-rust",
+ "minijinja",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4192,26 +4203,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
-name = "workflow-lens"
-version = "0.2.3"
-dependencies = [
- "jiff 1.1.0",
- "laravel-rust",
- "minijinja",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "workflow-lens-cloud-demo"
 version = "0.2.0"
 dependencies = [
  "jiff 1.1.0",
  "laravel-rust",
+ "laravel-workflow-lens",
  "serde",
  "serde_json",
  "tokio",
- "workflow-lens",
 ]
 
 [[package]]

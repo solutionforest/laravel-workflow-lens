@@ -59,7 +59,7 @@ A multi-stage `Dockerfile` (`examples/cloud-demo/Dockerfile`) is also included f
 
 | Risk | Mitigation in `examples/cloud-demo` |
 |---|---|
-| **Settings vandalism / DoS** (disabling dashboard or locking IPs) | Mounted with `workflow_lens::mount_with_store` + `ReadOnlySettings`: every `POST /workflows/settings` is refused in code; settings are immutable. |
+| **Settings vandalism / DoS** (disabling dashboard or locking IPs) | Mounted with `laravel_workflow_lens::mount_with_store` + `ReadOnlySettings`: every `POST /workflows/settings` is refused in code; settings are immutable. |
 | **SSRF via Slack webhooks** | `alerts.enabled` is locked to `false` and immutable; no outbound HTTP requests can ever be triggered. |
 | **Email spam relay** | `alerts.mail_to` is locked empty and immutable; no outbound email can ever be sent. |
 | **Destructive operator actions** | `read_only` is locked to `true`; `/workflows/runs/*/retry`, `cancel`, `resume`, `bulk`, `/failures/*/retry`, and `/recover` all return `403`. |

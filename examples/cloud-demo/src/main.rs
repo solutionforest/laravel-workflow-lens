@@ -20,8 +20,8 @@ use laravel::http::{HeaderValue, Json, Middleware, Next, StatusCode};
 use laravel::prelude::*;
 use laravel::view::Html;
 use laravel::workflow::{self, RunId};
+use laravel_workflow_lens::{AlertSettings, ReadOnlySettings, Settings};
 use serde_json::{Value, json};
-use workflow_lens::{AlertSettings, ReadOnlySettings, Settings};
 
 static STARTED_AT: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -97,7 +97,7 @@ async fn api_stats() -> laravel::Result<Response> {
 
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let runtime = format!(
-        "laravel-rust 0.1.4 · workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
+        "laravel-rust 0.1.4 · laravel-workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
         std::env::consts::OS,
@@ -369,14 +369,14 @@ impl Drop for EmbeddedWorker {
 
 fn configure() -> laravel::foundation::ApplicationBuilder {
     Application::configure()
-        .with_events(|events, _| workflow_lens::history::listen(events))
+        .with_events(|events, _| laravel_workflow_lens::history::listen(events))
         .with_schedule(|schedule, _| {
             schedule
                 .command("workflow:recover")
                 .every_minute()
-                .on_success(workflow_lens::audit::record_recover);
+                .on_success(laravel_workflow_lens::audit::record_recover);
             schedule
-                .call(|| async { workflow_lens::metrics::snapshot().await.map(|_| ()) })
+                .call(|| async { laravel_workflow_lens::metrics::snapshot().await.map(|_| ()) })
                 .every_five_minutes();
             schedule.command("workflow:prune").hourly();
         })
@@ -407,9 +407,9 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
                         route.post("/approve", demo_approve);
                         route.post("/retry-failed", demo_retry_failed);
                     });
-                workflow_lens::mount_with_store(
+                laravel_workflow_lens::mount_with_store(
                     route,
-                    workflow_lens::Config::default(),
+                    laravel_workflow_lens::Config::default(),
                     Box::new(ReadOnlySettings(demo_settings())),
                 );
             });
@@ -456,9 +456,9 @@ mod tests {
                 .await?;
             conn.transaction(async |tx| cache_schema::migrate(tx).await)
                 .await?;
-            workflow_lens::history::migrate(&conn).await?;
-            workflow_lens::audit::migrate(&conn).await?;
-            workflow_lens::metrics::migrate(&conn).await?;
+            laravel_workflow_lens::history::migrate(&conn).await?;
+            laravel_workflow_lens::audit::migrate(&conn).await?;
+            laravel_workflow_lens::metrics::migrate(&conn).await?;
             Ok::<(), laravel::Error>(())
         })
         .await?;

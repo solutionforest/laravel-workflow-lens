@@ -12,7 +12,7 @@
 </select>
 </form>
 </div>
-{% if not from_snapshots %}<div class="notice">Showing live on-the-fly 5-minute buckets. Run the metrics migration and schedule <code>workflow_lens::alerts::tick</code> every 5 minutes to persist long-term snapshots.</div>{% endif %}
+{% if not from_snapshots %}<div class="notice">Showing live on-the-fly 5-minute buckets. Run the metrics migration and schedule <code>laravel_workflow_lens::alerts::tick</code> every 5 minutes to persist long-term snapshots.</div>{% endif %}
 <div class="facts">
 <div><span class="k">Finished runs</span><b>{{ charts.total_runs }}</b></div>
 <div><span class="k">Failure rate</span><b{% if charts.failure_rate is not none and charts.failure_rate >= 20 %} class="errtext"{% endif %}>{% if charts.failure_rate is not none %}{{ charts.failure_rate|round(1) }}%{% else %}—{% endif %}</b></div>

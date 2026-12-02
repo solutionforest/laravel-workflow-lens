@@ -6,7 +6,7 @@ use laravel::Application;
 use laravel::queue::Queueable;
 use laravel::time::ToSpan;
 use laravel::workflow::{Run, workflow};
-use workflow_lens::WorkflowLens;
+use laravel_workflow_lens::WorkflowLens;
 
 #[derive(Queueable)]
 struct FulfilOrder {

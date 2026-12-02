@@ -10,7 +10,7 @@ use laravel::db::{self, col};
 use laravel::queue::Queueable;
 use laravel::time::ToSpan;
 use laravel::workflow::{self, Run, workflow};
-use workflow_lens::source::Source;
+use laravel_workflow_lens::source::Source;
 
 /// Keep the demo database small so public visitors can never exhaust storage.
 pub const MAX_TOTAL_RUNS: usize = 150;
@@ -273,11 +273,11 @@ pub async fn retry_latest_failure() -> laravel::Result<Option<String>> {
         || "recovered via public demo playground".into(),
         |(val,)| format!("recovered order {val}"),
     );
-    let source = workflow_lens::laravel::DbSource;
+    let source = laravel_workflow_lens::laravel::DbSource;
     let retried = source.retry(&run_id).await.map_err(laravel::Error::msg)?;
     if retried {
         let _ = source
-            .audit(workflow_lens::source::AuditEntry {
+            .audit(laravel_workflow_lens::source::AuditEntry {
                 run_id: run_id.clone(),
                 action: "retry".into(),
                 actor_ip: "demo-playground".into(),
@@ -306,7 +306,7 @@ pub async fn seed_metrics_snapshots() -> laravel::Result<()> {
     if !existing.is_empty() {
         return Ok(());
     }
-    let now_bucket = workflow_lens::metrics::bucket_start(Timestamp::now());
+    let now_bucket = laravel_workflow_lens::metrics::bucket_start(Timestamp::now());
     let series: [(i64, i64, i64, i64, i64, i64); 12] = [
         (11, 14, 13, 1, 0, 1250),
         (10, 18, 17, 1, 0, 1420),

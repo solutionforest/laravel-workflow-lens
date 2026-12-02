@@ -1,9 +1,9 @@
 //! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
+use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
+use laravel_workflow_lens::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
-use workflow_lens::*;
 
 type Log = Arc<Mutex<Vec<String>>>;
 struct Fake(Vec<RunRow>, Log);

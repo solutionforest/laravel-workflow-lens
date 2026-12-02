@@ -55,7 +55,7 @@ static PANEL: OnceLock<Panel> = OnceLock::new();
 static WAITS_TABLE: OnceLock<String> = OnceLock::new();
 static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
 
-/// Register the dashboard. Call it from the app's routes, e.g. `workflow_lens::mount(route, Config::default())`.
+/// Register the dashboard. Call it from the app's routes, e.g. `laravel_workflow_lens::mount(route, Config::default())`.
 ///
 /// # Panics
 ///
@@ -83,7 +83,7 @@ pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn Setti
     );
     assert!(
         PANEL.set(panel).is_ok(),
-        "workflow_lens::mount was called twice"
+        "laravel_workflow_lens::mount was called twice"
     );
     route.prefix(&config.prefix).group(|route| {
         route.get("/", show);

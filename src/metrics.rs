@@ -585,7 +585,7 @@ mod store {
     ///
     /// ```no_run
     /// laravel::Application::configure().with_schedule(|schedule, _| {
-    ///     schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+    ///     schedule.call(laravel_workflow_lens::alerts::tick).every_five_minutes();
     /// });
     /// ```
     ///

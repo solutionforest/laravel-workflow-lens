@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://crates.io/crates/workflow-lens"><img src="https://img.shields.io/crates/v/workflow-lens.svg" alt="Crates.io"></a>
-  <a href="https://docs.rs/workflow-lens"><img src="https://docs.rs/workflow-lens/badge.svg" alt="docs.rs"></a>
+  <a href="https://crates.io/crates/laravel-workflow-lens"><img src="https://img.shields.io/crates/v/laravel-workflow-lens.svg" alt="Crates.io"></a>
+  <a href="https://docs.rs/laravel-workflow-lens"><img src="https://docs.rs/laravel-workflow-lens/badge.svg" alt="docs.rs"></a>
   <a href="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/ci.yml"><img src="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/laravel-rust-compat.yml"><img src="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/laravel-rust-compat.yml/badge.svg" alt="Laravel Rust Compatibility"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+"></a>
@@ -42,18 +42,18 @@ Laravel Rust durable workflows let you write long-running processes — onboardi
 
 ## Quick Start
 
-Add `workflow-lens` to `Cargo.toml` with your database feature (`sqlite`, `postgres`, or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
+Add `laravel-workflow-lens` to `Cargo.toml` with your database feature (`sqlite`, `postgres`, or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
 
 ```toml
 [dependencies]
-workflow-lens = { version = "0.2", features = ["postgres"] }
+laravel-workflow-lens = { version = "0.2", features = ["postgres"] }
 ```
 
 Register the service provider in `src/main.rs`:
 
 ```rust
 use laravel::Application;
-use workflow_lens::WorkflowLens;
+use laravel_workflow_lens::WorkflowLens;
 
 fn main() -> std::process::ExitCode {
     Application::configure()

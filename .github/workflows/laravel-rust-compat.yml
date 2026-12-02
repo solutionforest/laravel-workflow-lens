@@ -107,7 +107,7 @@ jobs:
           PINNED: ${{ steps.version.outputs.pinned }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          TITLE="Compatibility alert: laravel-rust ${LATEST} breaks workflow-lens"
+          TITLE="Compatibility alert: laravel-rust ${LATEST} breaks laravel-workflow-lens"
           EXISTING=$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // ""')
           if [ -z "$EXISTING" ]; then
             gh issue create \
