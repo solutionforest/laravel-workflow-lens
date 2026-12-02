@@ -1,14 +1,23 @@
+//! Where the panel's settings are kept: a JSON file in production, memory in tests.
+
 use crate::rules::Settings;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// Where the panel's settings live between restarts.
 pub trait SettingsStore: Send + Sync + 'static {
+    /// The saved settings, or defaults when there are none.
     fn load(&self) -> Settings;
+    /// Persist `settings`.
+    ///
+    /// # Errors
+    ///
+    /// A message for the settings page when they couldn't be saved.
     fn save(&self, settings: &Settings) -> Result<(), String>;
 }
 
 /// JSON file, e.g. `storage/app/workflow-lens.json`. A missing or broken file loads defaults.
+#[derive(Debug, Clone)]
 pub struct FileSettings(pub PathBuf);
 
 impl SettingsStore for FileSettings {
@@ -33,15 +42,22 @@ impl SettingsStore for FileSettings {
 }
 
 /// For tests and apps that keep settings in code.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct MemorySettings(pub Mutex<Option<Settings>>);
 
 impl SettingsStore for MemorySettings {
     fn load(&self) -> Settings {
-        self.0.lock().unwrap().clone().unwrap_or_default()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default()
     }
     fn save(&self, s: &Settings) -> Result<(), String> {
-        *self.0.lock().unwrap() = Some(s.clone());
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s.clone());
         Ok(())
     }
 }

@@ -149,7 +149,7 @@ schedule.command("workflow:recover").every_five_minutes()
 ```
 
 ## Metrics, notifications and Prometheus
-- **Trend charts** (`/workflows/trends`): pure SVG charts (no JS library) showing 5-minute throughput (completed / failed / cancelled), failure rate %, and p95 elapsed duration, filterable by timeframe (`1h`, `6h`, `24h`, `7d`) and workflow. Persisted in `workflow_lens_metrics` via `workflow_lens::metrics::snapshot` (or computed on the fly from recent runs if the table is not migrated yet).
+- **Trend charts** (`/workflows/trends`): pure SVG charts (no JS library) showing 5-minute throughput (completed / failed / cancelled), failure rate %, and p95 elapsed duration, filterable by timeframe (`1h`, `6h`, `24h`, `7d`) and workflow. Persisted in `workflow_lens_metrics` by scheduling `workflow_lens::alerts::tick` every five minutes (or computed on the fly from recent runs if the table is not migrated yet).
 - **Alert notifications**: `workflow_lens::alerts::tick` (or `alerts::check`) checks failure-rate spikes, overdue runs, and stale `workflow:recover` heartbeats every 5 minutes and notifies a Slack incoming webhook and/or email recipients via `laravel::http` and `laravel::mail`, with per-alert cooldowns stored in `workflow_lens_alerts`.
 - **Prometheus** (`/workflows/metrics`): opt-in (off by default, toggle in **Settings**). Serves Prometheus 0.0.4 text format (`workflow_lens_runs`, `workflow_lens_overdue_runs`, `workflow_lens_lease_lost_runs`, `workflow_lens_recover_heartbeat_age_seconds`, and per-workflow totals, success ratios, and p95 durations), still guarded by your IP rules.
 
@@ -235,6 +235,10 @@ LENS_TEST_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/lens_test cargo test 
 ```
 
 CI runs them on SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
+
+## Quality
+
+CI requires formatting, clippy pedantic with `missing_docs` and no `unsafe`, rustdoc without warnings, unit, integration and doc tests, the minimum Rust version (1.99), `cargo deny`, and real PostgreSQL 16, MySQL 8 and MariaDB 10.11 runs. All warnings count as errors. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Alternatives
 [laravel-rust-studio](https://github.com/n7olkachev/laravel-rust-studio) (community, MIT) is a broader inspector (requests, queries, mail, queues) that also lists workflow runs and can resume, retry and cancel them. This crate is only a workflow dashboard, with IP access rules and an on/off panel.

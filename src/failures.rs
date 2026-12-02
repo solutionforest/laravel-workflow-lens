@@ -4,21 +4,30 @@ use serde::Serialize;
 
 use crate::source::Failure;
 
+/// Failed runs that failed in the same place for the same reason.
 #[derive(Debug, Serialize)]
 pub struct Group {
     /// Stable ID for URLs, derived from the workflow, step and error.
     pub key: String,
+    /// The workflow's name.
     pub workflow: String,
+    /// The step the runs failed at, when one is recorded.
     pub step: Option<String>,
+    /// The first run's error. Runs whose errors differ only in IDs or numbers share a group.
     pub error: String,
+    /// How many runs are in the group.
     pub count: usize,
+    /// When the earliest run in the group failed (RFC 3339, UTC).
     pub first: Option<String>,
+    /// When the latest run in the group failed (RFC 3339, UTC).
     pub latest: Option<String>,
+    /// The group's runs, newest first.
     #[serde(skip)]
     pub runs: Vec<Failure>,
 }
 
 /// Largest groups first, then the most recently failed.
+#[must_use]
 pub fn group(failures: Vec<Failure>) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for failure in failures {
@@ -33,21 +42,20 @@ pub fn group(failures: Vec<Failure>) -> Vec<Group> {
             &shape(&error),
         );
         let at = failure.run.finished_at.clone();
-        let index = match groups.iter().position(|g| g.key == key) {
-            Some(index) => index,
-            None => {
-                groups.push(Group {
-                    key,
-                    workflow: failure.run.workflow.clone(),
-                    step: failure.step.clone(),
-                    error,
-                    count: 0,
-                    first: at.clone(),
-                    latest: at.clone(),
-                    runs: Vec::new(),
-                });
-                groups.len() - 1
-            }
+        let index = if let Some(index) = groups.iter().position(|g| g.key == key) {
+            index
+        } else {
+            groups.push(Group {
+                key,
+                workflow: failure.run.workflow.clone(),
+                step: failure.step.clone(),
+                error,
+                count: 0,
+                first: at.clone(),
+                latest: at.clone(),
+                runs: Vec::new(),
+            });
+            groups.len() - 1
         };
         let group = &mut groups[index];
         group.count += 1;

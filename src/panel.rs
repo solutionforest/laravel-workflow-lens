@@ -2,6 +2,7 @@
 //! [`Req`] and send back the [`Resp`].
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
@@ -31,22 +32,31 @@ struct Done {
     problem: Option<String>,
 }
 
+/// One request, as the panel sees it: independent of any web framework.
 #[derive(Debug, Clone)]
 pub struct Req {
+    /// `GET`, `HEAD` or `POST`.
     pub method: String,
     /// Path below the mount point, starting with `/` (`/` for the dashboard).
     pub path: String,
+    /// Query-string parameters.
     pub query: BTreeMap<String, String>,
+    /// Form fields of a `POST`.
     pub form: BTreeMap<String, String>,
+    /// The client's IP, which the access rules check. Behind a proxy, configure trusted proxies.
     pub ip: IpAddr,
     /// True when the request carries `HX-Request` (a custom header a cross-site form can't set).
     pub htmx: bool,
 }
 
+/// The panel's answer, for the adapter to turn into an HTTP response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resp {
+    /// HTTP status code.
     pub status: u16,
+    /// `Content-Type` header value.
     pub content_type: &'static str,
+    /// Response body.
     pub body: String,
 }
 
@@ -67,6 +77,7 @@ impl Resp {
     }
 }
 
+/// The dashboard: routing, templates, settings and access rules over a [`Source`].
 pub struct Panel {
     base: String,
     runs_table: String,
@@ -77,8 +88,22 @@ pub struct Panel {
     env: Environment<'static>,
 }
 
+impl std::fmt::Debug for Panel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Panel")
+            .field("base", &self.base)
+            .field("runs_table", &self.runs_table)
+            .field("steps_table", &self.steps_table)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Panel {
     /// `base` is the mount prefix, e.g. `/workflows` (no trailing slash; `""` for root).
+    ///
+    /// # Panics
+    ///
+    /// Only if an embedded template fails to compile, which the test suite rules out.
     pub fn new(
         base: &str,
         runs_table: &str,
@@ -87,6 +112,8 @@ impl Panel {
         store: Box<dyn SettingsStore>,
     ) -> Self {
         let mut env = Environment::new();
+        // A misspelled or missing variable is an error, not silent blank output.
+        env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         for (name, text) in [
             ("base.html", include_str!("../templates/base.html")),
             (
@@ -123,10 +150,15 @@ impl Panel {
         }
     }
 
+    /// A copy of the settings in force.
     pub fn settings(&self) -> Settings {
-        self.settings.read().unwrap().clone()
+        self.settings
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
+    /// Answer one request. Access rules and the on/off switch are checked first.
     pub async fn handle(&self, req: Req) -> Resp {
         let settings = self.settings();
         if settings.check(req.ip) == Access::Blocked {
@@ -154,9 +186,8 @@ impl Panel {
             ("POST", ["recover"]) => self.recover(&req, &settings).await,
             ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
-            ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
-            // htmx refreshes a live run from this: the same page, from which it takes `#run`.
-            ("GET" | "HEAD", ["runs", id, "live"]) => self.run(id, &settings).await,
+            // `/live`: htmx refreshes a live run from the same page, taking its `#run`.
+            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => self.run(id, &settings).await,
             ("GET" | "HEAD", ["settings"]) => self.settings_page(&req, &settings, None),
             ("POST", ["settings"]) => self.save_settings(&req, &settings),
             ("POST", ["runs", "bulk"]) => self.bulk(&req, &settings).await,
@@ -199,7 +230,7 @@ impl Panel {
         let age = heartbeat
             .as_deref()
             .and_then(|at| at.parse::<Timestamp>().ok())
-            .map(|at| (Timestamp::now() - at).as_millis() as i64);
+            .map(|at| timeline::millis(Timestamp::now() - at));
         Ok(context! {
             overdue, lost, can_act => !settings.read_only,
             recover_age => age.map(timeline::human),
@@ -310,7 +341,7 @@ impl Panel {
 
     /// Retry the runs of one failure group. The server picks them, so the browser sends no IDs.
     async fn retry_group(&self, req: &Req, settings: &Settings, key: &str) -> Resp {
-        if let Some(refused) = self.refuse(req, settings) {
+        if let Some(refused) = Self::refuse(req, settings) {
             return refused;
         }
         let found = match self.source.failures().await {
@@ -341,7 +372,7 @@ impl Panel {
 
     /// Queue an advance job for every overdue run.
     async fn recover(&self, req: &Req, settings: &Settings) -> Resp {
-        if let Some(refused) = self.refuse(req, settings) {
+        if let Some(refused) = Self::refuse(req, settings) {
             return refused;
         }
         let overdue = match self.source.overdue().await {
@@ -364,10 +395,10 @@ impl Panel {
         }
         let mut note = format!("recover: {queued} queued for a worker");
         if left > 0 {
-            note += &format!(", {left} need workflow:recover");
+            let _ = write!(note, ", {left} need workflow:recover");
         }
         if let Some(problem) = problem {
-            note += &format!(" ({problem})");
+            let _ = write!(note, " ({problem})");
         }
         self.dashboard(Some(note), settings).await
     }
@@ -447,10 +478,10 @@ impl Panel {
         }
         let mut note = format!("{action}: {done} done, {skipped} skipped");
         if waiting > 0 {
-            note += &format!("; {waiting} wait for workflow:recover");
+            let _ = write!(note, "; {waiting} wait for workflow:recover");
         }
         if let Some(problem) = problem {
-            note += &format!(" ({problem})");
+            let _ = write!(note, " ({problem})");
         }
         note
     }
@@ -502,7 +533,7 @@ impl Panel {
         let number = parameter("page")
             .parse::<usize>()
             .unwrap_or(1)
-            .clamp(1, (isize::MAX as usize) / PAGE);
+            .clamp(1, usize::MAX / PAGE);
         let search = parameter("search").trim();
         let query = HistoryQuery {
             runs: RunQuery {
@@ -684,7 +715,7 @@ impl Panel {
                     context! {
                         log => self.source.audit_log(id).await.unwrap_or_default(),
                         base => self.base(), page => "runs", run => row.run,
-                        archived_steps => row.archived_steps, note, read_only => true,
+                        archived_steps => row.archived_steps, note, read_only => true, lost => false,
                     },
                 ),
                 Ok(None) => Resp::text(404, "Not Found"),
@@ -695,7 +726,7 @@ impl Panel {
     }
 
     /// Why an action is refused, if it is: read-only mode, or no `HX-Request` header (CSRF).
-    fn refuse(&self, req: &Req, settings: &Settings) -> Option<Resp> {
+    fn refuse(req: &Req, settings: &Settings) -> Option<Resp> {
         if !req.htmx {
             return Some(Resp::text(403, "Forbidden"));
         }
@@ -737,7 +768,7 @@ impl Panel {
     }
 
     async fn act(&self, req: &Req, settings: &Settings, id: &str, action: &str) -> Resp {
-        if let Some(refused) = self.refuse(req, settings) {
+        if let Some(refused) = Self::refuse(req, settings) {
             return refused;
         }
         let note = match self.perform(action, id, req).await {
@@ -755,7 +786,7 @@ impl Panel {
                 }
                 .to_owned();
                 if let Some(problem) = done.problem {
-                    note += &format!(" ({problem})");
+                    let _ = write!(note, " ({problem})");
                 }
                 note
             }
@@ -766,7 +797,7 @@ impl Panel {
     }
 
     async fn bulk(&self, req: &Req, settings: &Settings) -> Resp {
-        if let Some(refused) = self.refuse(req, settings) {
+        if let Some(refused) = Self::refuse(req, settings) {
             return refused;
         }
         let action = req
@@ -842,11 +873,19 @@ impl Panel {
         if let Err(e) = self.store.save(&next) {
             return self.settings_page(req, current, Some((&format!("Could not save: {e}"), true)));
         }
-        *self.settings.write().unwrap() = next.clone();
+        *self
+            .settings
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next.clone();
         self.settings_page(req, &next, Some(("Saved.", false)))
     }
 }
 
+/// Parse the settings page's rule text: one `allow <ip or cidr>` or `deny <ip or cidr>` per line.
+///
+/// # Errors
+///
+/// Names the first line that isn't a valid rule.
 pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
     let mut rules = Vec::new();
     for (n, line) in text
@@ -935,11 +974,12 @@ fn parse_alerts(
             None => Ok(default),
         }
     };
-    let failure_rate_percent = parse_u32(
+    let failure_rate_percent = u8::try_from(parse_u32(
         "failure_rate_percent",
         u32::from(current.failure_rate_percent),
         100,
-    )? as u8;
+    )?)
+    .map_err(|_| "`failure_rate_percent` must be at most 100.".to_owned())?;
     let min_runs = parse_u32("min_runs", current.min_runs, 100_000)?;
     let overdue_threshold = parse_u32("overdue_threshold", current.overdue_threshold, 100_000)?;
     let heartbeat_max_age_minutes = parse_u32(
@@ -961,19 +1001,23 @@ fn parse_alerts(
 }
 
 impl Panel {
-    /// The mount prefix as template-safe text. It comes from developer config, never from a request.
+    /// The steps table the dashboard reads.
+    #[must_use]
     pub fn steps_table(&self) -> &str {
         &self.steps_table
     }
 
+    /// The runs table the dashboard reads.
     pub fn runs_table(&self) -> &str {
         &self.runs_table
     }
 
+    /// The mount prefix, e.g. `/workflows`.
     pub fn base_path(&self) -> &str {
         &self.base
     }
 
+    /// The mount prefix as template-safe text. It comes from developer config, never from a request.
     fn base(&self) -> minijinja::Value {
         minijinja::Value::from_safe_string(self.base.clone())
     }

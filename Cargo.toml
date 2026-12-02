@@ -2,7 +2,13 @@
 name = "workflow-lens"
 version = "0.2.0"
 edition = "2024"
+# laravel-rust 0.1.4 needs 1.99; CI builds with exactly this toolchain too.
+rust-version = "1.99"
 description = "Waterline-style dashboard for Laravel Rust durable workflows"
+repository = "https://github.com/solutionforest/workflow-lens"
+readme = "README.md"
+keywords = ["laravel", "workflow", "dashboard", "observability", "durable"]
+categories = ["web-programming", "development-tools::debugging"]
 publish = false
 
 [features]
@@ -22,3 +28,27 @@ jiff = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "sync"] }
+
+# One lint policy for the crate, its tests and examples. CI turns every warning into an error.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Library code must not panic on bad data: prefer `?`, `expect` with a reason, or a default.
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+# Percentages, averages and chart coordinates are floats on purpose; exact counts stay integers.
+cast_precision_loss = "allow"
+# Item names like `metrics::MetricSeries` read better than the alternatives.
+module_name_repetitions = "allow"
+# `assert!(x.is_empty())` reads plainly; the suggested `assert_eq!(x, [])` needs type noise.
+assert_is_empty = "allow"

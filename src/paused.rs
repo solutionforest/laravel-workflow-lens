@@ -5,28 +5,37 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::source::PausedEntry;
-use crate::timeline::human;
+use crate::timeline::{human, millis};
 
 /// A wake time this far in the past means nothing is advancing the run.
 pub const GRACE_SECONDS: i64 = 60;
 
+/// One entry a paused run is stopped on.
 #[derive(Debug, Serialize)]
 pub struct Row {
+    /// The run's ID.
     pub run_id: String,
+    /// The run's workflow.
     pub workflow: String,
+    /// The sleep, wait or step name.
     pub name: String,
     /// The token to resume, for waits.
     pub token: Option<String>,
+    /// Attempts so far, for a step waiting to retry.
     pub tries: u32,
+    /// The last attempt's error, for a step waiting to retry.
     pub error: Option<String>,
     /// How long ago the run reached this entry.
     pub since: String,
     /// `in 2d 3h` or `3m 05s late`; `None` for a wait without a timeout.
     pub due: Option<String>,
+    /// The due time (RFC 3339, UTC).
     pub due_at: Option<String>,
+    /// Due more than [`GRACE_SECONDS`] ago and still not advanced.
     pub overdue: bool,
 }
 
+/// The Paused board's three tabs.
 #[derive(Debug, Default, Serialize)]
 pub struct Board {
     /// Soonest wake first.
@@ -37,6 +46,8 @@ pub struct Board {
     pub backoff: Vec<Row>,
 }
 
+/// Sort paused entries into the board's tabs, each in its own order.
+#[must_use]
 pub fn board(entries: Vec<PausedEntry>, now: Timestamp) -> Board {
     let mut board = Board::default();
     let mut sleeping = Vec::new();
@@ -46,7 +57,7 @@ pub fn board(entries: Vec<PausedEntry>, now: Timestamp) -> Board {
         let parse = |t: &Option<String>| t.as_deref().and_then(|t| t.parse::<Timestamp>().ok());
         let started = parse(&step.started_at).unwrap_or(now);
         let wake = parse(&step.wake_at);
-        let late = wake.map(|wake| (now - wake).as_millis() as i64);
+        let late = wake.map(|wake| millis(now - wake));
         let is_wait = matches!(step.kind.as_str(), "wait" | "inbox");
         let row = Row {
             run_id: run.id,
@@ -55,7 +66,7 @@ pub fn board(entries: Vec<PausedEntry>, now: Timestamp) -> Board {
             name: step.name,
             tries: step.tries,
             error: step.error,
-            since: human((now - started).as_millis() as i64),
+            since: human(millis(now - started)),
             due: late.map(|late| {
                 if late > 0 {
                     format!("{} late", human(late))

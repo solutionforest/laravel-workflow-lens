@@ -3,8 +3,24 @@ on:
   push:
     branches: [main]
   pull_request:
+
+# A newer push to the same branch makes an older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Warnings fail every build, test and doc job, not only clippy.
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
 jobs:
-  test:
+  lint:
+    name: lint (fmt, clippy, rustdoc)
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
@@ -12,10 +28,48 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
-      - run: cargo clippy --features sqlite --all-targets -- -D warnings
+      - run: cargo fmt --check --manifest-path examples/app/Cargo.toml
+      # Every feature set the crate is used with: each driver, and without Laravel.
+      - run: cargo clippy --all-targets --features sqlite
+      - run: cargo clippy --all-targets --features postgres,mysql
+      - run: cargo clippy --all-targets --no-default-features
+      - run: cargo clippy --all-targets --manifest-path examples/app/Cargo.toml
+      - run: cargo doc --no-deps --features sqlite
+      - run: cargo doc --no-deps --no-default-features
+
+  test:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Unit, integration and doc tests; the doc tests compile the documented setup.
       - run: cargo test --features sqlite
       - run: cargo test --no-default-features
       - run: cargo build --manifest-path examples/app/Cargo.toml
+
+  msrv:
+    name: msrv (rust 1.99)
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      # Keep in step with `rust-version` in Cargo.toml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+      - run: cargo check --all-targets --features sqlite
+      - run: cargo check --all-targets --no-default-features
+
+  dependencies:
+    name: dependencies (cargo-deny)
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # Security advisories, licences, banned crates and allowed sources (deny.toml).
+      - run: cargo deny check
 
   databases:
     name: database (${{ matrix.image }})

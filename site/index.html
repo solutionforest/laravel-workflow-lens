@@ -473,7 +473,7 @@ laravel::workflow::<span class="fn">tables!</span>();</code></pre>
           or <code>7d</code> and scope to any single workflow.
         </p>
         <p>
-          Schedule <code>workflow_lens::alerts::tick</code> (or <code>workflow_lens::metrics::snapshot</code>)
+          Schedule <code>workflow_lens::alerts::tick</code> (alerts stay off until enabled in Settings)
           every five minutes to persist buckets into <code>workflow_lens_metrics</code> across both
           live and pruned history rows. Before snapshots exist, the page automatically falls back to
           bucketing recent runs on the fly.
