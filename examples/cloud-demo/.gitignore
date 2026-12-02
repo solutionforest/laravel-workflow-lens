@@ -2,3 +2,5 @@
 database.sqlite*
 storage/
 target/
+/node_modules/
+/public/demo-assets/

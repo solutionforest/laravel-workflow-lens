@@ -7,7 +7,6 @@
 //! - When `DEMO_EMBEDDED_WORKER=true` (default), `serve` supervises a local `queue:work` child so
 //!   one Laravel Cloud web dyno runs the entire demo end-to-end.
 
-mod guard;
 mod workflows;
 
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -16,17 +15,15 @@ use std::time::Instant;
 
 use laravel::Application;
 use laravel::db::{self, col};
+use laravel::http::middleware::Throttle;
 use laravel::http::{HeaderValue, Json, Middleware, Next, StatusCode};
 use laravel::prelude::*;
 use laravel::view::Html;
+use laravel::workflow::{self, RunId};
 use serde_json::{Value, json};
 use workflow_lens::{AlertSettings, ReadOnlySettings, Settings};
 
-use crate::guard::{GLOBAL_PER_MINUTE, PER_IP_PER_MINUTE, RateLimiter, is_same_origin};
-
 static STARTED_AT: LazyLock<Instant> = LazyLock::new(Instant::now);
-static LIMITER: LazyLock<RateLimiter> =
-    LazyLock::new(|| RateLimiter::new(PER_IP_PER_MINUTE, GLOBAL_PER_MINUTE));
 
 /// Immutable Workflow Lens settings for a public Laravel Cloud sandbox:
 /// - Dashboard enabled & publicly readable (no IP restriction, read-only)
@@ -128,29 +125,53 @@ async fn api_stats() -> laravel::Result<Response> {
     Ok(response)
 }
 
-fn guard_demo_post(request: &Request) -> Option<Response> {
-    let same_origin = is_same_origin(
-        request.header("x-demo-request"),
-        request.header("origin"),
-        request.header("host"),
-    );
-    if !same_origin {
-        return Some(json_response(
-            StatusCode::FORBIDDEN,
-            json!({ "message": "Forbidden: missing same-origin demo header." }),
-        ));
-    }
-    if let Err(wait) = LIMITER.check(request.ip(), Instant::now()) {
-        let mut resp = json_response(
-            StatusCode::TOO_MANY_REQUESTS,
-            json!({ "message": format!("Rate limit reached. Try again in {wait}s.") }),
-        );
-        if let Ok(val) = HeaderValue::from_str(&wait.to_string()) {
-            resp.headers_mut().insert("retry-after", val);
+struct DemoOrigin;
+
+impl Middleware for DemoOrigin {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        if request.header("x-demo-request") != Some("1")
+            || request
+                .header("origin")
+                .is_some_and(|origin| !origin.eq_ignore_ascii_case(&request.origin()))
+        {
+            return Ok(json_response(
+                StatusCode::FORBIDDEN,
+                json!({ "message": "Forbidden: missing same-origin demo header." }),
+            ));
         }
-        return Some(resp);
+        Ok(next.run(request).await)
     }
-    None
+}
+
+async fn api_run(request: Request) -> laravel::Result<Response> {
+    let Some(id) = request.route("id").and_then(|id| id.parse::<RunId>().ok()) else {
+        return Ok(json_response(StatusCode::NOT_FOUND, json!({})));
+    };
+    let Some(info) = workflow::find(id).await? else {
+        return Ok(json_response(StatusCode::NOT_FOUND, json!({})));
+    };
+    let last = info.steps().last();
+    // Every entry the run has reached, in order, so the flowchart can light up the exact node.
+    let entries: Vec<Value> = info
+        .steps()
+        .iter()
+        .map(|step| {
+            json!({
+                "name": step.name(),
+                "kind": step.kind().as_str(),
+                "status": step.status().as_str(),
+                "tries": step.tries(),
+            })
+        })
+        .collect();
+    Ok(json_response(
+        StatusCode::OK,
+        json!({
+            "status": info.status().to_string(),
+            "kind": last.map(|step| step.kind().as_str()),
+            "entries": entries,
+        }),
+    ))
 }
 
 fn json_response(status: StatusCode, body: Value) -> Response {
@@ -161,55 +182,62 @@ fn json_response(status: StatusCode, body: Value) -> Response {
 }
 
 async fn demo_trigger(request: Request) -> laravel::Result<Response> {
-    if let Some(blocked) = guard_demo_post(&request) {
-        return Ok(blocked);
-    }
-    let scenario = request
-        .path()
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
+    let scenario = request.route("scenario").unwrap_or_default();
     if !workflows::ensure_capacity().await? {
         return Ok(json_response(
             StatusCode::TOO_MANY_REQUESTS,
             json!({ "message": "Demo queue is busy right now. Please wait a few seconds." }),
         ));
     }
-    let message = match scenario.as_str() {
+    let (message, run_id) = match scenario {
         "showcase" => {
             let ids = workflows::seed_showcase().await?;
-            format!(
-                "Seeded {} workflows + 5-minute metric snapshots. Open Workflow Lens to explore every screen!",
-                ids.len()
+            (
+                format!(
+                    "Seeded {} workflows + 5-minute metric snapshots. Open Workflow Lens to explore every screen!",
+                    ids.len()
+                ),
+                None,
             )
         }
         "onboard" => {
             let id = workflows::trigger_onboard().await?;
-            format!(
-                "Started multi-step user.onboard (…{}). Click it below to watch the live Gantt timeline!",
-                short_id(&id)
+            (
+                format!(
+                    "Started multi-step user.onboard (…{}). Click it below to watch the live Gantt timeline!",
+                    short_id(&id)
+                ),
+                Some(id),
             )
         }
         "approval" => {
             let id = workflows::trigger_approval().await?;
-            format!(
-                "Started expense.approval (…{}). Check Paused → Waiting for token, or click Approve latest wait.",
-                short_id(&id)
+            (
+                format!(
+                    "Started expense.approval (…{}). Check Paused → Waiting for token, or click Approve latest wait.",
+                    short_id(&id)
+                ),
+                Some(id),
             )
         }
         "failure" => {
             let id = workflows::trigger_failure().await?;
-            format!(
-                "Started flaky order.fulfil (…{}). Check Failures to see grouped errors, or click Retry latest failure.",
-                short_id(&id)
+            (
+                format!(
+                    "Started flaky order.fulfil (…{}). Check Failures to see grouped errors, or click Retry latest failure.",
+                    short_id(&id)
+                ),
+                Some(id),
             )
         }
         "sleep" => {
             let id = workflows::trigger_sleep().await?;
-            format!(
-                "Started email.drip (…{}) with a 2-day sleep. Check Paused → Sleeping for the live countdown.",
-                short_id(&id)
+            (
+                format!(
+                    "Started email.drip (…{}) with a 2-day sleep. Check Paused → Sleeping for the live countdown.",
+                    short_id(&id)
+                ),
+                Some(id),
             )
         }
         _ => {
@@ -219,13 +247,13 @@ async fn demo_trigger(request: Request) -> laravel::Result<Response> {
             ));
         }
     };
-    Ok(json_response(StatusCode::OK, json!({ "message": message })))
+    Ok(json_response(
+        StatusCode::OK,
+        json!({ "message": message, "run_id": run_id }),
+    ))
 }
 
-async fn demo_approve(request: Request) -> laravel::Result<Response> {
-    if let Some(blocked) = guard_demo_post(&request) {
-        return Ok(blocked);
-    }
+async fn demo_approve() -> laravel::Result<Response> {
     match workflows::approve_latest_wait().await? {
         Some(token) => Ok(json_response(
             StatusCode::OK,
@@ -238,10 +266,7 @@ async fn demo_approve(request: Request) -> laravel::Result<Response> {
     }
 }
 
-async fn demo_retry_failed(request: Request) -> laravel::Result<Response> {
-    if let Some(blocked) = guard_demo_post(&request) {
-        return Ok(blocked);
-    }
+async fn demo_retry_failed() -> laravel::Result<Response> {
     match workflows::retry_latest_failure().await? {
         Some(id) => Ok(json_response(
             StatusCode::OK,
@@ -371,9 +396,17 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
                 route.get("/", landing);
                 route.get("/health", health);
                 route.get("/api/stats", api_stats);
-                route.post("/demo/trigger/{scenario}", demo_trigger);
-                route.post("/demo/approve", demo_approve);
-                route.post("/demo/retry-failed", demo_retry_failed);
+                route.get("/api/runs/{id}", api_run);
+                route
+                    .prefix("/demo")
+                    .middleware(DemoOrigin)
+                    .middleware(Throttle::per_minute(15).bucket("demo-client"))
+                    .middleware(Throttle::per_minute(60).bucket("demo-global").global())
+                    .group(|route| {
+                        route.post("/trigger/{scenario}", demo_trigger);
+                        route.post("/approve", demo_approve);
+                        route.post("/retry-failed", demo_retry_failed);
+                    });
                 workflow_lens::mount_with_store(
                     route,
                     workflow_lens::Config::default(),
@@ -399,11 +432,16 @@ mod tests {
         laravel::workflow::tables!();
     }
 
+    mod cache_schema {
+        laravel::cache::tables!();
+    }
+
     async fn test_app() -> laravel::Result<Application> {
         let app = configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
             .with_env("WORKFLOW_STORE", "database")
             .with_env("QUEUE_CONNECTION", "sync")
+            .with_env("CACHE_STORE", "database")
             .with_config(|config, _| {
                 config.database.default = "primary".into();
                 config
@@ -415,6 +453,8 @@ mod tests {
         app.scope(async || {
             let conn = db::default_connection()?;
             conn.transaction(async |tx| workflow_schema::migrate(tx).await)
+                .await?;
+            conn.transaction(async |tx| cache_schema::migrate(tx).await)
                 .await?;
             workflow_lens::history::migrate(&conn).await?;
             workflow_lens::audit::migrate(&conn).await?;
@@ -439,6 +479,11 @@ mod tests {
 
         app.get("/health").await.assert_ok();
         app.get("/api/stats").await.assert_ok();
+        assert_eq!(
+            app.get("/api/runs/invalid").await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(home.text().contains("Follow a workflow"));
 
         // Workflow Lens screens + Prometheus are publicly readable.
         app.get("/workflows").await.assert_ok();
@@ -514,11 +559,7 @@ mod tests {
         seeded.assert_ok();
         assert!(seeded.text().contains("Seeded"));
 
-        let approved = app
-            .post("/demo/approve")
-            .header("x-demo-request", "1")
-            .await;
-        approved.assert_ok();
+        let run_url = assert_live_approval(&app).await;
 
         let retried = app
             .post("/demo/retry-failed")
@@ -526,6 +567,58 @@ mod tests {
             .await;
         retried.assert_ok();
 
+        assert_mutation_throttle(&app, &run_url).await;
+
         Ok(())
+    }
+
+    async fn assert_live_approval(app: &Application) -> String {
+        let approval = app
+            .post("/demo/trigger/approval")
+            .header("x-demo-request", "1")
+            .header("host", "demo.laravel.cloud")
+            .header("origin", "http://demo.laravel.cloud")
+            .await;
+        approval.assert_ok();
+        let data = approval.json();
+        let run_id = data["run_id"].as_str().expect("trigger returned a run ID");
+        let run_url = format!("/api/runs/{run_id}");
+        app.get(&run_url).await.assert_ok().assert_json(json!({
+            "status": "waiting",
+            "kind": "wait",
+            "entries": [
+                { "name": "validate receipt", "kind": "step", "status": "completed" },
+                { "kind": "wait", "status": "pending" },
+            ],
+        }));
+
+        let approved = app
+            .post("/demo/approve")
+            .header("x-demo-request", "1")
+            .await;
+        approved.assert_ok();
+        app.get(&run_url)
+            .await
+            .assert_ok()
+            .assert_json_path("status", "completed");
+        run_url
+    }
+
+    async fn assert_mutation_throttle(app: &Application, run_url: &str) {
+        // Mutation routes share a per-client bucket. Exhausting it won't affect live reads.
+        for _ in 0..10 {
+            let unknown = app
+                .post("/demo/trigger/unknown")
+                .header("x-demo-request", "1")
+                .await;
+            assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+        }
+        let limited = app
+            .post("/demo/approve")
+            .header("x-demo-request", "1")
+            .await;
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(limited.header("retry-after").is_some());
+        app.get(run_url).await.assert_ok();
     }
 }
