@@ -142,7 +142,7 @@ impl Panel {
         }
     }
 
-    async fn counts(&self) -> Result<(Vec<minijinja::Value>, Vec<RunRow>), String> {
+    async fn overview(&self) -> Result<minijinja::Value, String> {
         let runs = self
             .source
             .runs(RunQuery {
@@ -150,28 +150,35 @@ impl Panel {
                 ..RunQuery::default()
             })
             .await?;
-        let stats = STATUSES
+        let stats: Vec<minijinja::Value> = STATUSES
             .iter()
             .map(|s| context! { name => *s, count => runs.iter().filter(|r| r.status == *s).count() })
             .collect();
-        Ok((stats, self.source.overdue().await?))
+        let failed: Vec<&RunRow> = runs
+            .iter()
+            .filter(|r| r.status == "failed")
+            .take(5)
+            .collect();
+        let recent: Vec<&RunRow> = runs.iter().take(8).collect();
+        let overdue = self.source.overdue().await?;
+        Ok(context! {
+            base => self.base(), stats, failed, recent, overdue, sample => SAMPLE, read_only => true,
+        })
     }
 
     async fn dashboard(&self, settings: &Settings) -> Resp {
-        match self.counts().await {
-            Ok((stats, overdue)) => self.render("dashboard.html", context! {
-                base => self.base(), page => "dashboard", stats, overdue, sample => SAMPLE, paused => !settings.enabled, read_only => true,
-            }),
+        match self.overview().await {
+            Ok(overview) => self.render(
+                "dashboard.html",
+                context! { page => "dashboard", paused => !settings.enabled, ..overview },
+            ),
             Err(e) => Resp::text(500, &e),
         }
     }
 
     async fn stats_partial(&self) -> Resp {
-        match self.counts().await {
-            Ok((stats, overdue)) => self.render(
-                "stats.html",
-                context! { base => self.base(), stats, overdue, sample => SAMPLE, read_only => true },
-            ),
+        match self.overview().await {
+            Ok(overview) => self.render("stats.html", overview),
             Err(e) => Resp::text(500, &e),
         }
     }
@@ -284,6 +291,12 @@ impl Panel {
             return refused;
         }
         let note = match self.do_action(action, id, req).await {
+            Ok(true) if action == "retry" => {
+                "retry: done. It continues when workflow:recover and a queue worker run.".to_owned()
+            }
+            Ok(true) if action == "resume" => {
+                "resume: done. The status updates once a queue worker runs the run.".to_owned()
+            }
             Ok(true) => format!("{action}: done"),
             Ok(false) => format!("{action}: not applicable to this run"),
             Err(e) => format!("{action}: {e}"),

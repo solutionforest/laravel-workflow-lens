@@ -10,8 +10,13 @@ workflow-horizon = { git = "https://github.com/solutionforest/workflow-horizon",
 ```
 
 ```rust
-// in your routes
-workflow_horizon::mount(route, workflow_horizon::Config::default());
+// in your app builder: use `routes`, not `web`. The dashboard guards its own writes,
+// so it needs no session or CSRF middleware.
+.with_routing(|routing, _| {
+    routing.routes(|route| {
+        workflow_horizon::mount(route, workflow_horizon::Config::default());
+    });
+})
 ```
 
 ## Screens
@@ -28,17 +33,25 @@ Rules are evaluated top to bottom and the first match wins. If any `allow` rule 
 Actions are disabled while **read-only** is on, which is the default; turn it off in Settings. Every action is also checked against the IP rules and needs the `HX-Request` header.
 
 - **Cancel** and **Resume** call the framework's public `workflow::cancel` and `workflow::resume`.
-- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted) using the query builder, because `Store::retry` and the queue dispatch are not public. The run is then picked up by `workflow:recover`, so schedule that command in your app (the dashboard lists the run under "Overdue" until it is).
+- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted) using the query builder, because `Store::retry` and the queue dispatch are not public. The run is then picked up by `workflow:recover`, so schedule it: `schedule.command("workflow:recover").every_five_minutes();`. Until it runs, the run stays `pending`.
 - Bulk actions cover cancel and retry, up to 200 runs per request.
 
 ## Screenshots
-Taken from `examples/demo.rs`, a standalone demo with seeded in-memory data: `cargo run --no-default-features --example demo`, then open http://127.0.0.1:8088/workflows. `docs/screenshots/shoot.py` regenerates them.
+Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py` regenerates them.
 
-| | |
-|---|---|
-| ![Dashboard](docs/screenshots/1-dashboard.png) | ![Runs with bulk actions](docs/screenshots/2-runs-with-bulk-actions.png) |
-| ![After bulk retry](docs/screenshots/3-after-bulk-retry.png) | ![Waiting run with Resume](docs/screenshots/4-waiting-run-resume.png) |
-| ![After resume](docs/screenshots/5-after-resume.png) | ![Settings](docs/screenshots/7-settings.png) |
+### Dashboard
+![Dashboard](docs/screenshots/1-dashboard.png)
+### Runs
+![Runs](docs/screenshots/2-runs.png)
+### A failed run
+![Failed run](docs/screenshots/3-failed-run.png)
+### A run waiting for input
+![Waiting run](docs/screenshots/5-waiting-run.png)
+### Settings
+![Settings](docs/screenshots/7-settings.png)
+
+## Alternatives
+[laravel-rust-studio](https://github.com/n7olkachev/laravel-rust-studio) (community, MIT) is a broader inspector (requests, queries, mail, queues) that also lists workflow runs and can resume, retry and cancel them. This crate is only a workflow dashboard, with IP access rules and an on/off panel.
 
 ## Design notes
 - `Panel` is framework-agnostic (request in, response out) and unit-tested with a fake `Source`. `laravel.rs` is the thin adapter.
@@ -47,4 +60,4 @@ Taken from `examples/demo.rs`, a standalone demo with seeded in-memory data: `ca
 - Cross-site writes are blocked by requiring the `HX-Request` header on the settings POST.
 
 ## Not yet
-Metrics and charts are Phase 3. Not yet verified inside a running Laravel Rust app: the demo uses fake in-memory data, so the Laravel adapter (`src/laravel.rs`) compiles but has not run.
+Metrics and charts are Phase 3. Verified against `examples/app` on SQLite only; MySQL and PostgreSQL are untested.

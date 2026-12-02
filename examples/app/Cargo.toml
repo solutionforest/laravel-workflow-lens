@@ -1,0 +1,12 @@
+[package]
+name = "horizon-example-app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.1.4", features = ["database-sqlite"] }
+workflow-horizon = { path = "../..", features = ["sqlite"] }
+serde = { version = "1", features = ["derive"] }
+
+[workspace]

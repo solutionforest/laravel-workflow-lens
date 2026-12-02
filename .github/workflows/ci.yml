@@ -12,3 +12,4 @@ jobs:
       - run: cargo clippy --features sqlite --all-targets -- -D warnings
       - run: cargo test --features sqlite
       - run: cargo test --no-default-features
+      - run: cargo build --manifest-path examples/app/Cargo.toml

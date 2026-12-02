@@ -1,3 +1,5 @@
-<div class="cards">{% for s in stats %}<div class="card"><span class="s-{{ s.name }}">{{ s.name }}</span><b>{{ s.count }}</b></div>{% endfor %}</div>
-<p><small>Counts cover the latest {{ sample }} runs.</small></p>
-{% if overdue %}<h3>Overdue / stuck ({{ overdue|length }})</h3>{% set runs = overdue %}{% include "rows.html" %}{% endif %}
+<div class="cards">{% for s in stats %}<a class="card s-{{ s.name }}" href="{{ base }}/runs?status={{ s.name }}"><span><span class="dot"></span> {{ s.name|title }}</span><b>{{ s.count }}</b></a>{% endfor %}</div>
+<p class="muted">Counts cover the latest {{ sample }} runs. Select a card to see those runs.</p>
+{% if overdue %}<h2>Overdue ({{ overdue|length }})</h2><p class="muted">These should have woken already. Check that a queue worker and <code>workflow:recover</code> are running.</p>{% set runs = overdue %}{% include "rows.html" %}{% endif %}
+<h2>Needs attention</h2>{% if failed %}{% set runs = failed %}{% include "rows.html" %}{% else %}<div class="panel empty">No failed runs.</div>{% endif %}
+<h2>Recent runs</h2>{% set runs = recent %}{% include "rows.html" %}

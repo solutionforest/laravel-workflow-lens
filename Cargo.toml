@@ -21,5 +21,4 @@ laravel-rust = { version = "0.1.4", optional = true }
 jiff = { version = "1", optional = true }
 
 [dev-dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1", "query", "form"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1", features = ["rt", "macros"] }
