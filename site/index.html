@@ -86,6 +86,7 @@
         <p class="nav-title">Getting Started</p>
         <ul class="nav-list">
           <li><a href="#introduction" class="active">Introduction</a></li>
+          <li><a href="#how-it-works">How Workflows Work (3D)</a></li>
           <li><a href="#installation">Installation</a></li>
           <li><a href="#application-setup">Application Setup</a></li>
           <li><a href="#migrations">What the Provider Registers</a></li>
@@ -164,6 +165,59 @@
             <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/app">local example app</a>.
           </p>
         </div>
+
+        <h2 id="how-it-works">How Durable Workflows Work</h2>
+        <p>
+          Laravel Rust durable workflows let you write multi-day business processes as ordinary
+          <code>async</code> Rust functions. Each completed <code>run.step(...)</code> is saved to
+          your database, <code>run.sleep(...)</code> and <code>run.wait_for(...)</code> release the
+          worker immediately, and resuming or retrying replays safely from the last saved step.
+        </p>
+        <p>
+          Pick a scenario below and click <strong>Start →</strong> or <strong>▶ Play</strong> to
+          walk through how each workflow executes step by step in 3D:
+        </p>
+
+        <section class="flow-explainer" id="flow-explainer" aria-labelledby="flow-title">
+          <div class="flow-heading">
+            <h3 id="flow-title">Follow a workflow</h3>
+            <label for="flow-scenario">Scenario
+              <select id="flow-scenario">
+                <option value="approval">Expense approval</option>
+                <option value="onboard">Onboarding</option>
+                <option value="failure">Payment recovery</option>
+                <option value="sleep">Scheduled email</option>
+              </select>
+            </label>
+          </div>
+          <p class="flow-description" id="flow-description">A person must approve before money moves. The run waits as long as it takes, without holding a worker.</p>
+          <div class="flow-body">
+            <div class="flow-stage">
+              <canvas class="flow-canvas" id="flow-canvas" aria-hidden="true" hidden></canvas>
+              <div class="flow-overlay" id="flow-overlay" aria-hidden="true" hidden></div>
+              <div class="flow-legend" aria-hidden="true"><span class="k-step">step</span><span class="k-wait">wait</span><span class="k-sleep">sleep</span><span class="k-decision">decision</span><span class="k-fail">failed</span></div>
+            </div>
+            <aside class="flow-side">
+              <p class="flow-eyebrow" id="flow-eyebrow">Overview</p>
+              <h4 class="flow-step-title" id="flow-step-title">Expense approval</h4>
+              <p class="flow-step-text" id="flow-step-text" aria-live="polite"></p>
+              <div class="flow-controls">
+                <button type="button" id="flow-back">← Back</button>
+                <button type="button" id="flow-next" class="primary">Start →</button>
+                <button type="button" id="flow-play">▶ Play</button>
+              </div>
+              <ol class="flow-steps" id="flow-steps" aria-label="Workflow steps"></ol>
+              <div class="flow-live">
+                <span id="flow-status" role="status"></span>
+                <a id="flow-run-link" hidden>Inspect this run →</a>
+              </div>
+            </aside>
+          </div>
+          <p class="flow-credit">
+            <span>Run these live in <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo">examples/cloud-demo</a></span>
+            <span>3D flowchart explainer inspired by <a href="https://flow-explainer.laravel.cloud/" target="_blank" rel="noopener noreferrer">flow-explainer.laravel.cloud</a></span>
+          </p>
+        </section>
 
         <h2 id="installation">Installation</h2>
         <p>
@@ -541,6 +595,7 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
       <p class="toc-title">On this page</p>
       <ul class="toc-list">
         <li><a href="#introduction">Introduction</a></li>
+        <li><a href="#how-it-works">How Workflows Work (3D)</a></li>
         <li><a href="#installation">Installation</a></li>
         <li><a href="#application-setup">Application Setup</a></li>
         <li><a href="#migrations">What the Provider Registers</a></li>
@@ -560,6 +615,7 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
     </aside>
   </div>
 
+  <script type="module" src="./flow.js"></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

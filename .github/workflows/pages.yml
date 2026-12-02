@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "examples/cloud-demo/resources/**"
+      - "examples/cloud-demo/package.json"
+      - "examples/cloud-demo/package-lock.json"
+      - "examples/cloud-demo/vite.config.js"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -25,6 +29,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: examples/cloud-demo/package-lock.json
+      - name: Build Three.js workflow explainer bundle
+        run: |
+          npm --prefix examples/cloud-demo ci
+          npm --prefix examples/cloud-demo run build
+          cp examples/cloud-demo/public/demo-assets/flow.js site/flow.js
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
