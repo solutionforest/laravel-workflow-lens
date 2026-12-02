@@ -37,6 +37,8 @@ pub(crate) async fn builder() -> (ApplicationBuilder, MutexGuard<'static, ()>) {
 /// Fresh workflow tables, and none of the dashboard's optional ones.
 pub(crate) async fn reset(connection: &AnyConnection) -> laravel::Result<()> {
     for table in [
+        "workflow_lens_alerts",
+        "workflow_lens_metrics",
         "workflow_lens_history",
         "workflow_lens_audit",
         "workflow_attributes",
