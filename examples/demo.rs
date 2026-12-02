@@ -56,21 +56,39 @@ impl Source for Demo {
                 wake_at: None,
             };
             let steps = match r.status.as_str() {
-                "failed" => vec![step("step", "reserve_stock", "completed", 1, None), step("step", "charge_card", "failed", 3, r.error.as_deref())],
-                "waiting" => vec![step("step", "send_request", "completed", 1, None), step("wait", "approve", "pending", 0, None)],
-                _ => vec![step("step", "reserve_stock", "completed", 1, None), step("step", "charge_card", "completed", 1, None)],
+                "failed" => vec![
+                    step("step", "reserve_stock", "completed", 1, None),
+                    step("step", "charge_card", "failed", 3, r.error.as_deref()),
+                ],
+                "waiting" => vec![
+                    step("step", "send_request", "completed", 1, None),
+                    step("wait", "approve", "pending", 0, None),
+                ],
+                _ => vec![
+                    step("step", "reserve_stock", "completed", 1, None),
+                    step("step", "charge_card", "completed", 1, None),
+                ],
             };
             (r, steps)
         });
         Box::pin(async move { Ok(out) })
     }
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
-        let out = self.0.lock().unwrap().iter().filter(|r| r.status == "pending").cloned().collect();
+        let out = self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.status == "pending")
+            .cloned()
+            .collect();
         Box::pin(async move { Ok(out) })
     }
     fn cancel(&self, id: &str, reason: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let mut runs = self.0.lock().unwrap();
-        let hit = runs.iter_mut().find(|r| r.id == id && ["pending", "running", "waiting"].contains(&r.status.as_str()));
+        let hit = runs
+            .iter_mut()
+            .find(|r| r.id == id && ["pending", "running", "waiting"].contains(&r.status.as_str()));
         let ok = hit.is_some();
         if let Some(r) = hit {
             r.status = "cancelled".into();
@@ -91,7 +109,9 @@ impl Source for Demo {
     }
     fn resume(&self, token: &str, _json: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let mut runs = self.0.lock().unwrap();
-        let hit = runs.iter_mut().find(|r| r.waiting_for.iter().any(|t| t == token));
+        let hit = runs
+            .iter_mut()
+            .find(|r| r.waiting_for.iter().any(|t| t == token));
         let ok = hit.is_some();
         if let Some(r) = hit {
             r.status = "completed".into();
@@ -107,12 +127,13 @@ fn decode(text: &str) -> String {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() + 0 {
-            if let Ok(b) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -121,42 +142,115 @@ fn decode(text: &str) -> String {
 }
 
 fn pairs(text: &str) -> BTreeMap<String, String> {
-    text.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect()
+    text.split('&')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (decode(k), decode(v)))
+        .collect()
 }
 
-async fn handler(State(panel): State<Arc<Panel>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, req: Request) -> Response {
+async fn handler(
+    State(panel): State<Arc<Panel>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    req: Request,
+) -> Response {
     let (parts, body) = req.into_parts();
-    let body: Bytes = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
+    let body: Bytes = axum::body::to_bytes(body, 1 << 20)
+        .await
+        .unwrap_or_default();
     let path = parts.uri.path().strip_prefix("/workflows").unwrap_or("/");
     let resp = panel
         .handle(Req {
             method: parts.method.to_string(),
-            path: if path.is_empty() { "/".into() } else { path.into() },
+            path: if path.is_empty() {
+                "/".into()
+            } else {
+                path.into()
+            },
             query: pairs(parts.uri.query().unwrap_or("")),
             form: pairs(&String::from_utf8_lossy(&body)),
             ip: addr.ip(),
             htmx: headers.contains_key("hx-request"),
         })
         .await;
-    (StatusCode::from_u16(resp.status).unwrap(), [(header::CONTENT_TYPE, resp.content_type)], resp.body).into_response()
+    (
+        StatusCode::from_u16(resp.status).unwrap(),
+        [(header::CONTENT_TYPE, resp.content_type)],
+        resp.body,
+    )
+        .into_response()
 }
 
 #[tokio::main]
 async fn main() {
     let runs = vec![
-        run("0193f0a1-aaaa-7000-8000-000000000001", "order.fulfil", "completed", None, &[]),
-        run("0193f0a1-aaaa-7000-8000-000000000002", "order.fulfil", "failed", Some("card declined: insufficient funds"), &[]),
-        run("0193f0a1-aaaa-7000-8000-000000000003", "expense.approval", "waiting", None, &["expense.7.approve"]),
-        run("0193f0a1-aaaa-7000-8000-000000000004", "email.drip", "waiting", None, &["drip.42.reply"]),
-        run("0193f0a1-aaaa-7000-8000-000000000005", "order.fulfil", "failed", Some("warehouse timeout"), &[]),
-        run("0193f0a1-aaaa-7000-8000-000000000006", "email.drip", "completed", None, &[]),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000001",
+            "order.fulfil",
+            "completed",
+            None,
+            &[],
+        ),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000002",
+            "order.fulfil",
+            "failed",
+            Some("card declined: insufficient funds"),
+            &[],
+        ),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000003",
+            "expense.approval",
+            "waiting",
+            None,
+            &["expense.7.approve"],
+        ),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000004",
+            "email.drip",
+            "waiting",
+            None,
+            &["drip.42.reply"],
+        ),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000005",
+            "order.fulfil",
+            "failed",
+            Some("warehouse timeout"),
+            &[],
+        ),
+        run(
+            "0193f0a1-aaaa-7000-8000-000000000006",
+            "email.drip",
+            "completed",
+            None,
+            &[],
+        ),
     ];
     let readonly = std::env::var("DEMO_READ_ONLY").is_ok();
     let store = MemorySettings::default();
-    store.save(&Settings { read_only: readonly, ..Settings::default() }).unwrap();
-    let panel = Arc::new(Panel::new("/workflows", "workflow_runs", "workflow_steps", Arc::new(Demo(Mutex::new(runs))), Box::new(store)));
+    store
+        .save(&Settings {
+            read_only: readonly,
+            ..Settings::default()
+        })
+        .unwrap();
+    let panel = Arc::new(Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Demo(Mutex::new(runs))),
+        Box::new(store),
+    ));
     let app = Router::new().fallback(handler).with_state(panel);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8088").await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8088")
+        .await
+        .unwrap();
     println!("http://127.0.0.1:8088/workflows");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
