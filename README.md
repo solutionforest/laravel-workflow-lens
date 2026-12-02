@@ -20,7 +20,7 @@ workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", featu
 ```
 
 ## Screens
-- **Dashboard**: counts per status over the latest 1000 runs, plus overdue runs (wake time passed over a minute ago). Refreshes every 3 seconds.
+- **Dashboard**: counts per status over the latest 1000 runs, plus a red banner and list for [overdue runs](#paused-board-and-overdue-runs). Refreshes every 3 seconds.
 - **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
 - **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
 - **Run detail**: a time-scaled timeline of steps, sleeps and waits. See [Run timeline](#run-timeline).
@@ -33,6 +33,13 @@ Each entry has a bar showing when it ran, with its duration and tries. Unfinishe
 **Expected path**: the latest completed run of the same workflow is the reference. Entries this run has not reached are greyed (`expected`, or `not run` once the run ends). A run that branches differently may not follow it, and there is no reference until one run completes, or after it is pruned.
 
 Limits that come from the framework: a step is recorded only when it returns, fails or schedules a retry, so a step that is executing right now has no bar yet. `workflow::find` does not expose step output. A manual Retry deletes the failed step's record, so its earlier attempts leave the timeline.
+
+## Paused board and overdue runs
+**Paused** (`/workflows/paused`) shows what unfinished runs are stopped on, in three tabs: **Sleeping** (soonest wake first), **Waiting for token** (longest first, with the timeout and a Resume form unless read-only) and **Backoff** (failed attempts, next try, last error). It covers the 500 newest paused runs and refreshes every 3 seconds, except while you type a resume value.
+
+A run is **overdue** when, for more than a minute, its wake time has passed, its running worker's lease has been expired, or a resumed wait has not been advanced. Dashboard and Paused then show a red banner (the list stops at 50). The usual cause is a stopped queue worker or no scheduled `workflow:recover`. The dashboard cannot tell which, and it does not check the scheduler itself.
+
+If your app renames the waits table, set `Config.waits_table`.
 
 ## Retained run history
 
@@ -65,7 +72,7 @@ Actions are disabled while **read-only** is on, which is the default; turn it of
 - Bulk actions cover cancel and retry, up to 200 runs per request.
 
 ## Screenshots
-Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py` and `shoot_timeline.py` regenerate them.
+Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py`, `shoot_timeline.py` and `shoot_paused.py` regenerate them.
 
 ### Dashboard
 ![Dashboard](docs/screenshots/1-dashboard.png)
@@ -82,6 +89,12 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ### Timeline: failed, then retried
 ![Failed](docs/screenshots/11-timeline-failed.png)
 ![After retry](docs/screenshots/12-timeline-after-retry.png)
+### Paused: sleeping, waiting, backoff
+![Sleeping](docs/screenshots/13-paused-sleeping.png)
+![Waiting](docs/screenshots/14-paused-waiting.png)
+![Backoff](docs/screenshots/15-paused-backoff.png)
+### Overdue banner
+![Overdue](docs/screenshots/16-overdue-banner.png)
 ### A run waiting for input
 ![Waiting run](docs/screenshots/5-waiting-run.png)
 ### Settings

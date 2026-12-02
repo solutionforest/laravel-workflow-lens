@@ -13,10 +13,11 @@ use laravel::workflow::{self, RunId};
 
 use crate::history;
 use crate::panel::{Panel, Req};
+use crate::paused;
 use crate::settings::FileSettings;
 use crate::source::{
-    BoxFuture, HistoryQuery, HistoryRow, RunQuery, RunRow, Source, SourceResult, StepRow,
-    WorkflowSummary,
+    BoxFuture, HistoryQuery, HistoryRow, PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow,
+    Source, SourceResult, StepRow, WorkflowSummary,
 };
 
 /// How the app mounts the dashboard.
@@ -26,6 +27,8 @@ pub struct Config {
     pub prefix: String,
     /// Where the settings panel saves changes.
     pub settings_path: PathBuf,
+    /// The workflow waits table, `workflow_waits` unless renamed.
+    pub waits_table: String,
     /// The workflow steps table, `workflow_steps` unless renamed.
     pub steps_table: String,
     /// The workflow runs table, `workflow_runs` unless the app's workflow config renames it.
@@ -39,11 +42,13 @@ impl Default for Config {
             settings_path: "storage/app/workflow-lens.json".into(),
             runs_table: "workflow_runs".into(),
             steps_table: "workflow_steps".into(),
+            waits_table: "workflow_waits".into(),
         }
     }
 }
 
 static PANEL: OnceLock<Panel> = OnceLock::new();
+static WAITS_TABLE: OnceLock<String> = OnceLock::new();
 
 /// Register the dashboard. Call it from the app's routes, e.g. `workflow_lens::mount(route, Config::default())`.
 ///
@@ -51,6 +56,7 @@ static PANEL: OnceLock<Panel> = OnceLock::new();
 ///
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount(route: &mut Router, config: Config) {
+    let _ = WAITS_TABLE.set(config.waits_table.clone());
     let panel = Panel::new(
         &config.prefix,
         &config.runs_table,
@@ -211,6 +217,21 @@ fn steps_table() -> &'static str {
     PANEL.get().map_or("workflow_steps", |p| p.steps_table())
 }
 
+fn waits_table() -> &'static str {
+    WAITS_TABLE.get().map_or("workflow_waits", String::as_str)
+}
+
+type EntryTuple = (
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<Timestamp>,
+    Timestamp,
+);
+
 pub(crate) fn row(
     (id, workflow, status, error, wake_at, created_at, finished_at): RunTuple,
 ) -> RunRow {
@@ -313,17 +334,90 @@ impl Source for DbSource {
         })
     }
 
+    fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
+        Box::pin(async move {
+            let mut runs: Vec<RunTuple> = db::table(table())
+                .select(COLUMNS)
+                .filter(col("status").is_in(["pending", "waiting"]))
+                .order_by(col("id").desc())
+                .limit(PAUSED_LIMIT as u64 + 1)
+                .get()
+                .await
+                .map_err(|e| e.to_string())?;
+            let capped = runs.len() > PAUSED_LIMIT;
+            runs.truncate(PAUSED_LIMIT);
+            let runs: BTreeMap<String, RunRow> = runs
+                .into_iter()
+                .map(row)
+                .map(|run| (run.id.clone(), run))
+                .collect();
+            if runs.is_empty() {
+                return Ok(Paused::default());
+            }
+            let ids: Vec<&str> = runs.keys().map(String::as_str).collect();
+            let entries: Vec<EntryTuple> = db::table(steps_table())
+                .select([
+                    "run_id",
+                    "kind",
+                    "name",
+                    "status",
+                    "tries",
+                    "error",
+                    "wake_at",
+                    "started_at",
+                ])
+                .filter(col("status").eq("pending") & col("run_id").is_in(ids))
+                .get()
+                .await
+                .map_err(|e| e.to_string())?;
+            let entries = entries
+                .into_iter()
+                .filter_map(
+                    |(run_id, kind, name, status, tries, error, wake_at, started_at)| {
+                        Some(PausedEntry {
+                            run: runs.get(&run_id)?.clone(),
+                            step: StepRow {
+                                kind,
+                                name,
+                                status,
+                                tries: u32::try_from(tries).unwrap_or(0),
+                                output: None,
+                                error,
+                                wake_at: wake_at.map(|t| t.to_string()),
+                                started_at: Some(started_at.to_string()),
+                                finished_at: None,
+                                timed_out: false,
+                            },
+                        })
+                    },
+                )
+                .collect();
+            Ok(Paused { entries, capped })
+        })
+    }
+
+    /// The same three cases the framework's own `overdue` covers, each past a grace period: a wake
+    /// time that passed, a running run whose worker lease ran out, and a resumed wait that nothing
+    /// advanced.
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async move {
-            // Waiting runs whose wake time passed more than a minute ago: the queue should have woken them.
-            let cutoff = Timestamp::now() - SignedDuration::from_secs(60);
+            let cutoff = Timestamp::now() - SignedDuration::from_secs(paused::GRACE_SECONDS);
+            let resumed: Vec<String> = db::table(waits_table())
+                .filter(!col("number").is_null() & col("resumed_at").le(cutoff))
+                .pluck("run_id")
+                .await
+                .map_err(|e| e.to_string())?;
+            let due = col("status").is_in(["pending", "waiting"]) & col("wake_at").le(cutoff);
+            let abandoned = col("status").eq("running")
+                & (col("leased_until").is_null() | col("leased_until").le(cutoff));
+            let mut overdue = due | abandoned;
+            if !resumed.is_empty() {
+                overdue |= col("status").eq("waiting") & col("id").is_in(resumed);
+            }
             let rows: Vec<RunTuple> = db::table(table())
                 .select(COLUMNS)
-                .filter(
-                    col("status").is_in(["pending", "running", "waiting"])
-                        & col("wake_at").le(cutoff),
-                )
-                .order_by(col("wake_at"))
+                .filter(overdue)
+                .order_by(col("id"))
                 .limit(50)
                 .get()
                 .await
