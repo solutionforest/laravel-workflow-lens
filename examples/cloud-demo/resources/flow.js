@@ -14,7 +14,7 @@ const flows = {
       { id: "validate receipt", kind: "step", icon: "🧾", label: "Validate receipt", x: 1, z: 0, text: "A worker runs the step and saves its result. If the worker crashes later, this step is not run again." },
       { id: "wait", kind: "wait", icon: "✋", label: "Wait for approval", x: 2, z: 0, match: "wait", text: "The run stops on a wait token and the worker moves on. Progress is in the database, so this can last hours or weeks." },
       { id: "post reimbursement", kind: "step", icon: "💸", label: "Post reimbursement", x: 3, z: 0, text: "Approving resumes the token. A worker picks the run up from the wait and only runs what is left." },
-      { id: "end", kind: "end", icon: "✅", label: "Reimbursed", x: 4, z: 0, text: "The workflow returned. Its timeline stays in Workflow Lens." },
+      { id: "end", kind: "end", icon: "✅", label: "Reimbursed", x: 4, z: 0, text: "The workflow finished. Its timeline stays in Workflow Lens." },
     ],
     edges: [
       { from: "start", to: "validate receipt", label: "queued" },
@@ -52,9 +52,9 @@ const flows = {
       { id: "reserve inventory", kind: "step", icon: "📦", label: "Reserve stock", x: 1, z: 0, text: "Saved as done. A retry later does not reserve the stock twice." },
       { id: "charge card", kind: "step", icon: "💳", label: "Charge card", x: 2, z: 0, text: "The demo gateway times out, so this step fails after its one try." },
       { id: "charged", kind: "decision", icon: "❓", label: "Charged?", x: 3, z: 0, text: "Did the step succeed? Workflow Lens groups failures by step and error." },
-      { id: "failed", kind: "fail", icon: "⚠️", label: "Run failed", x: 3, z: 1, match: "failed", text: "The run is failed, with every finished step still saved. Retry it from Workflow Lens or with the button above." },
+      { id: "failed", kind: "fail", icon: "⚠️", label: "Run failed", x: 3, z: 1, match: "failed", text: "The run failed, with every completed step still saved. Retry it from Workflow Lens or with the button above." },
       { id: "dispatch shipment", kind: "step", icon: "🚚", label: "Dispatch shipment", x: 4, z: 0, text: "After a retry, the run continues here. Stock was reserved once." },
-      { id: "end", kind: "end", icon: "✅", label: "Order shipped", x: 5, z: 0, text: "Recovered. The run's timeline shows the failed try and the retry." },
+      { id: "end", kind: "end", icon: "✅", label: "Order shipped", x: 5, z: 0, text: "Recovered. Open the run to inspect its timeline and recovery audit log." },
     ],
     edges: [
       { from: "start", to: "reserve inventory", label: "queued" },
@@ -194,7 +194,7 @@ function locate(run) {
 const messages = {
   pending: "Queued: waiting for a worker to pick the run up.",
   running: "A worker is running this step now.",
-  waiting: "Paused: progress is saved and no worker is busy with it.",
+  waiting: "Paused: progress is saved and no worker is tied up waiting.",
   failed: "Failed: every finished step is saved. Retry continues from the failed step.",
   completed: "Completed.",
   cancelled: "Cancelled.",

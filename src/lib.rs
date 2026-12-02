@@ -1,11 +1,12 @@
-//! Waterline-style dashboard for [Laravel Rust](https://github.com/laravel/rust) durable
-//! workflows: run history, step timelines, sleeping and waiting runs, failure recovery, trends
-//! and alerts, served from your app at `/workflows` with no frontend build.
+//! Horizon-style observability and recovery dashboard for
+//! [Laravel Rust](https://github.com/laravel/rust) durable workflows: run history, step timelines,
+//! sleeping and waiting runs, failure recovery, trends, and alerts — served from your app at
+//! `/workflows` with zero frontend build.
 //!
 //! # Installation
 //!
-//! Register the service provider. It adds the dashboard's routes, migrations, history listeners
-//! and scheduled tasks, so this is the whole install:
+//! Register the `WorkflowLens` service provider. It registers the dashboard routes, migrations,
+//! history listeners, and scheduled tasks in one line:
 //!
 //! ```no_run
 //! # #[cfg(feature = "laravel")]
@@ -24,12 +25,14 @@
 //! # fn main() {}
 //! ```
 //!
-//! See `WorkflowLens` (with the `laravel` feature) for its options, such as `.path("/ops/workflows")`.
+//! See `WorkflowLens` (with the `laravel` feature) for configuration options such as
+//! `.path("/ops/workflows")`.
 //!
-//! # Wiring it yourself
+//! # Wiring It Yourself
 //!
-//! The provider is a shortcut for these calls. Use them directly to take only some parts, or to
-//! change one; this is also how the dashboard is set up behind a proxy:
+//! The service provider is a convenient shortcut for the calls below. Use them directly if you
+//! only want specific pieces or prefer manual setup; this example also shows how to trust a
+//! reverse proxy:
 //!
 //! ```no_run
 //! # #[cfg(feature = "laravel")]
@@ -38,7 +41,7 @@
 //!
 //! pub fn main() -> std::process::ExitCode {
 //!     Application::configure()
-//!         // Summarize finished runs, so history survives `workflow:prune`.
+//!         // Summarize finished runs so history survives `workflow:prune`.
 //!         .with_events(|events, _| workflow_lens::history::listen(events))
 //!         .with_schedule(|schedule, _| {
 //!             schedule
@@ -47,7 +50,7 @@
 //!                 .on_success(workflow_lens::audit::record_recover);
 //!             schedule.call(workflow_lens::alerts::tick).every_five_minutes();
 //!         })
-//!         // Behind nginx, Caddy or a load balancer, trust it so the IP rules see real clients.
+//!         // Behind nginx, Caddy, or a load balancer, trust it so IP rules see real client IPs.
 //!         .with_middleware(|middleware, _| {
 //!             middleware.trust_proxies(["10.0.0.0/8"]);
 //!         })
@@ -63,14 +66,14 @@
 //! # fn main() {}
 //! ```
 //!
-//! The tables then come from your own migrations, calling `history::migrate`, `audit::migrate`
-//! and `metrics::migrate` (all with the `laravel` feature). Each is optional: without it, the
-//! dashboard keeps less.
+//! When wiring manually, add your own migrations calling `history::migrate`, `audit::migrate`,
+//! and `metrics::migrate` (all require the `laravel` feature). Each table is optional; without it,
+//! the dashboard degrades gracefully.
 //!
 //! # Without Laravel
 //!
 //! With `default-features = false`, [`Panel`] is a framework-independent handler over any
-//! [`source::Source`]: give it a [`Req`], get a [`Resp`].
+//! [`source::Source`]: pass a [`Req`], receive a [`Resp`].
 pub mod alerts;
 #[cfg(feature = "laravel")]
 pub mod audit;

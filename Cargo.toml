@@ -4,7 +4,7 @@ version = "0.2.1"
 edition = "2024"
 # laravel-rust 0.1.4 needs 1.99; CI builds with exactly this toolchain too.
 rust-version = "1.99"
-description = "Waterline-style dashboard for Laravel Rust durable workflows"
+description = "Horizon-style observability and recovery dashboard for Laravel Rust durable workflows"
 license = "MIT"
 repository = "https://github.com/solutionforest/workflow-lens"
 homepage = "https://solutionforest.github.io/workflow-lens/"
@@ -12,8 +12,8 @@ documentation = "https://docs.rs/workflow-lens"
 readme = "README.md"
 keywords = ["laravel", "workflow", "dashboard", "observability", "durable"]
 categories = ["web-programming", "development-tools::debugging"]
-# Only what the crate compiles and its notices: no screenshots, site, examples or font sources
-# (the fonts ship base64-encoded inside assets/fonts.css, with their OFL licences beside it).
+# Only include what the crate compiles and its notices: no screenshots, site, examples, or font sources
+# (the fonts ship base64-encoded inside assets/fonts.css, with their OFL licenses beside it).
 include = [
     "/src/**",
     "/templates/**",

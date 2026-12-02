@@ -2,7 +2,7 @@
 
 **A live observability and recovery dashboard for [Laravel Rust](https://github.com/laravel/rust) durable workflows.**
 
-Drop it into your Laravel Rust app, mount `/workflows`, and inspect every running, sleeping, waiting, and failed workflow in real time — with zero frontend build step and zero extra infrastructure.
+Add one service provider to your Laravel Rust app and inspect every running, sleeping, waiting, and failed workflow at `/workflows` — with zero frontend build step and zero extra infrastructure.
 
 [Documentation](https://solutionforest.github.io/workflow-lens/) · [Interactive Cloud Demo](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo) · [Changelog](https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md) · [Contributing](https://github.com/solutionforest/workflow-lens/blob/main/CONTRIBUTING.md)
 
@@ -21,7 +21,7 @@ Normally, you'd glue together cron jobs, status columns, retry tables, and ad-ho
 ### What People Use Them For
 
 - **Customer onboarding & drip campaigns** — create accounts, wait 2 days, send follow-up emails.
-- **Checkout & order fulfilment** — reserve inventory, charge cards with automatic retries, and ship orders safely.
+- **Checkout & order fulfillment** — reserve inventory, charge cards with automatic retries, and ship orders safely.
 - **Human-in-the-loop approvals** — pause a workflow on a durable token until a manager or webhook resumes it.
 - **Billing, webhooks & AI pipelines** — orchestrate multi-step external calls reliably across minutes, hours, or weeks.
 
@@ -136,16 +136,16 @@ Laravel Rust gives you a rock-solid durable workflow engine. Once those workflow
 
 ## Installation
 
-Workflow Lens needs `laravel-rust` 0.1.4 with the database workflow store (`WORKFLOW_STORE=database`) and a queue worker.
+Workflow Lens requires `laravel-rust` 0.1.4 with the database workflow store (`WORKFLOW_STORE=database`) and a running queue worker.
 
-Add the crate, with the database feature your app uses (`sqlite`, `postgres` or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
+Add the crate with the database feature matching your driver (`sqlite`, `postgres`, or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
 
 ```toml
 [dependencies]
 workflow-lens = { version = "0.2", features = ["postgres"] }
 ```
 
-Then register the service provider:
+Register the service provider in your `Application::configure()` builder:
 
 ```rust
 use laravel::Application;
@@ -160,7 +160,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Run your migrations and start the scheduler and a queue worker:
+Run migrations, start your queue worker and scheduler, and open **`/workflows`** (restricted to `localhost` by default):
 
 ```shell
 ./app migrate
@@ -168,30 +168,28 @@ Run your migrations and start the scheduler and a queue worker:
 ./app schedule:work
 ```
 
-Open **`/workflows`**. By default only `localhost` can see it.
+### What the Provider Registers
 
-### What the provider registers
-
-| | |
+| Component | What It Registers |
 |---|---|
 | **Routes** | The dashboard at `/workflows`. |
-| **Migrations** | The history, audit and metrics tables, run by your app's `migrate`. |
-| **Listeners** | Finished runs are summarized, so their history survives `workflow:prune`. |
-| **Schedule** | `workflow:recover` every minute, reporting its heartbeat to the dashboard, and the metrics and alerts tick every five minutes. |
+| **Migrations** | The history, audit, metrics, and alerts tables, run automatically by your app's `migrate`. |
+| **Listeners** | Summarizes finished runs so their history survives `workflow:prune`. |
+| **Schedule** | Runs `workflow:recover` every minute (reporting its heartbeat to the dashboard) and runs the metrics and alerts tick every five minutes. |
 
 ### Configuration
 
-Every option has a default:
+Every option has a sensible default, so chain only what you want to override:
 
 ```rust
 WorkflowLens::new()
-    .path("/ops/workflows")                     // serve it somewhere else
-    .settings_path("/var/lib/app/lens.json")    // where the settings panel saves
-    .without_recover_schedule()                 // you schedule `workflow:recover` yourself
-    .without_alerts_schedule()                  // no metric snapshots or alerts
+    .path("/ops/workflows")                     // Serve the dashboard at a custom path
+    .settings_path("/var/lib/app/lens.json")    // Store the settings file at a custom path
+    .without_recover_schedule()                 // Skip scheduling `workflow:recover`
+    .without_alerts_schedule()                  // Skip metric snapshots and alerts
 ```
 
-Table names come from your workflow store config, so a renamed table needs no setting. Access rules, read-only mode and alert channels are edited in the dashboard's **Settings** page.
+Table names are read automatically from your workflow store configuration, so renamed tables require no extra setup. Access rules, read-only mode, and alert channels are configured live from the dashboard's **Settings** page.
 
 > **Going to production?** Read the **[Documentation Site](https://solutionforest.github.io/workflow-lens/)** for trusted reverse proxy setup, IP allow/deny rules, Slack & email alert configuration, Prometheus scraping, and MariaDB/PostgreSQL notes.
 
@@ -209,7 +207,7 @@ Try Workflow Lens locally or deploy a public sandbox to **Laravel Cloud** in min
   cargo run -- migrate
   cargo run -- serve --port=8123
   ```
-- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Minimal local playground with writable operator actions enabled so you can test retrying, cancelling, resuming, and bulk recovery from `/workflows`.
+- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Minimal local playground with writable operator actions enabled so you can test retrying, canceling, resuming, and bulk recovery from `/workflows`.
 
 ---
 

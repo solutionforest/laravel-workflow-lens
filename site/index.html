@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workflow Lens — Durable Workflow Dashboard for Laravel Rust</title>
-  <meta name="description" content="A Waterline-style observability and recovery dashboard for Laravel Rust (laravel-rust 0.1.4) durable workflows. Embedded MiniJinja + htmx UI with zero frontend build, Gantt step timelines, paused board, failure grouping, SVG metrics, Slack/email alerts, and Prometheus.">
-  <meta name="keywords" content="Laravel Rust, durable workflows, Workflow Lens, Rust dashboard, Waterline, Laravel Horizon, workflow observability, Prometheus, SQLite, PostgreSQL, MySQL, MariaDB">
+  <meta name="description" content="A Horizon-style observability and recovery dashboard for Laravel Rust (laravel-rust 0.1.4) durable workflows. Embedded MiniJinja + htmx UI with zero frontend build, Gantt step timelines, paused board, failure grouping, SVG metrics, Slack/email alerts, and Prometheus.">
+  <meta name="keywords" content="Laravel Rust, durable workflows, Workflow Lens, Rust dashboard, Laravel Horizon, workflow observability, Prometheus, SQLite, PostgreSQL, MySQL, MariaDB">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://solutionforest.github.io/workflow-lens/">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
@@ -14,7 +14,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Workflow Lens">
   <meta property="og:title" content="Workflow Lens — Durable Workflow Dashboard for Laravel Rust">
-  <meta property="og:description" content="Inspect run timelines, sleeping & waiting workflows, failure groups, worker lease recovery, 5-minute SVG metrics, Slack/email alerts, and Prometheus — with zero frontend build.">
+  <meta property="og:description" content="Inspect run timelines, sleeping and waiting workflows, failure groups, worker lease recovery, 5-minute SVG metrics, Slack/email alerts, and Prometheus — with zero frontend build.">
   <meta property="og:url" content="https://solutionforest.github.io/workflow-lens/">
   <meta property="og:image" content="https://solutionforest.github.io/workflow-lens/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -24,7 +24,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Workflow Lens — Durable Workflow Dashboard for Laravel Rust">
-  <meta name="twitter:description" content="Waterline-style observability, recovery, and metrics dashboard library for laravel-rust 0.1.4 durable workflows.">
+  <meta name="twitter:description" content="Horizon-style observability, recovery, and metrics dashboard crate for laravel-rust 0.1.4 durable workflows.">
   <meta name="twitter:image" content="https://solutionforest.github.io/workflow-lens/og-image.png">
   <meta name="twitter:image:alt" content="Workflow Lens dashboard for Laravel Rust durable workflows">
 
@@ -43,7 +43,7 @@
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
     "softwareVersion": "0.2.1",
-    "description": "A Waterline-style dashboard crate for Laravel Rust durable workflows with Gantt step timelines, paused board, failure recovery, retained history, SVG metrics, alerts, and Prometheus.",
+    "description": "A Horizon-style dashboard crate for Laravel Rust durable workflows with Gantt step timelines, paused board, failure recovery, retained history, SVG metrics, alerts, and Prometheus.",
     "url": "https://solutionforest.github.io/workflow-lens/",
     "codeRepository": "https://github.com/solutionforest/workflow-lens",
     "programmingLanguage": "Rust",
@@ -130,29 +130,39 @@
         <p class="eyebrow">Laravel Rust Durable Workflows</p>
         <h1 id="introduction">Workflow Lens</h1>
         <p class="lead">
-          A Waterline-style observability, timeline, and failure-recovery dashboard crate for
+          A Horizon-style observability, timeline, and failure-recovery dashboard crate for
           <strong>Laravel Rust</strong> (<code>laravel-rust</code> 0.1.4) durable workflows.
-          Add one crate, mount it on your router, and inspect every run at <code>/workflows</code>
+          Register one service provider and inspect every run at <code>/workflows</code>
           with zero frontend build step.
         </p>
 
         <div class="grid-cards">
           <div class="grid-card">
             <h4>Zero Frontend Build</h4>
-            <p>MiniJinja templates, htmx, Instrument Sans, and IBM Plex Mono are embedded straight into the Rust binary. Works completely offline.</p>
+            <p>MiniJinja templates, htmx, Instrument Sans, and IBM Plex Mono are embedded directly into your Rust binary. Works completely offline.</p>
           </div>
           <div class="grid-card">
-            <h4>Waterline-Style Depth</h4>
-            <p>Time-scaled Gantt step timelines, expected path comparison, Sleeping / Waiting / Backoff tabs, and normalized failure grouping.</p>
+            <h4>Deep Run Inspection</h4>
+            <p>Time-scaled Gantt step timelines, expected-path comparison, Sleeping / Waiting / Backoff tabs, and normalized failure grouping.</p>
           </div>
           <div class="grid-card">
             <h4>Safe Operator Actions</h4>
-            <p>Read-only by default, IP/CIDR allow &amp; deny rules, CSRF-guarded writes, immediate advance re-queue, and persistent audit logs.</p>
+            <p>Read-only by default, IP/CIDR allow and deny rules, CSRF-guarded writes, immediate advance re-queueing, and persistent audit logs.</p>
           </div>
           <div class="grid-card">
             <h4>Multi-DB Verified</h4>
             <p>Zero hand-written SQL. Every query uses <code>laravel::db</code> and runs in CI against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.</p>
           </div>
+        </div>
+
+        <div class="callout tip">
+          <span class="callout-title">Interactive Demos Included</span>
+          <p>
+            Want to try Workflow Lens before adding it to your app? Run the security-hardened
+            <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo">Laravel Cloud demo</a>
+            (with one-click workflow triggers and a 3D Three.js live flowchart) or the writable
+            <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/app">local example app</a>.
+          </p>
         </div>
 
         <h2 id="installation">Installation</h2>
@@ -224,8 +234,8 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
 
         <h2 id="application-setup">Application Setup</h2>
         <p>
-          Register the service provider in the <code>Application::configure()</code> builder that
-          your web server, queue worker and scheduler share. That is the whole install:
+          Register the service provider in the <code>Application::configure()</code> builder shared by
+          your web server, queue worker, and scheduler. That is the entire setup:
         </p>
 
         <div class="code-block">
@@ -242,7 +252,7 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
 }</code></pre>
         </div>
 
-        <p>Then run migrations, a queue worker and the scheduler, and open <code>/workflows</code>:</p>
+        <p>Run migrations, start a queue worker and the scheduler, and open <code>/workflows</code>:</p>
 
         <div class="code-block">
           <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button">Copy</button></div>
@@ -254,43 +264,43 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
         <h2 id="migrations">What the Provider Registers</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th></th><th>What</th></tr></thead>
+            <thead><tr><th>Component</th><th>What It Registers</th></tr></thead>
             <tbody>
-              <tr><td><strong>Routes</strong></td><td>The dashboard at <code>/workflows</code>, inside <code>routes</code> (not <code>web</code>): it guards its own writes, so it needs no session or CSRF middleware.</td></tr>
-              <tr><td><strong>Migrations</strong></td><td>The <code>workflow_lens_history</code>, <code>workflow_lens_audit</code>, <code>workflow_lens_metrics</code> and <code>workflow_lens_alerts</code> tables. They run with your app's <code>migrate</code>, after your own <code>laravel::workflow::tables!()</code> migration.</td></tr>
-              <tr><td><strong>Listeners</strong></td><td>Completed, failed and cancelled runs are summarized, so their history survives <code>workflow:prune</code>.</td></tr>
-              <tr><td><strong>Schedule</strong></td><td><code>workflow:recover</code> every minute, which reports its heartbeat to the dashboard, and the metrics and alerts tick every five minutes.</td></tr>
+              <tr><td><strong>Routes</strong></td><td>Mounts the dashboard at <code>/workflows</code> inside <code>routes</code> (not <code>web</code>): it guards its own writes, so it needs no session or CSRF middleware.</td></tr>
+              <tr><td><strong>Migrations</strong></td><td>Creates the <code>workflow_lens_history</code>, <code>workflow_lens_audit</code>, <code>workflow_lens_metrics</code>, and <code>workflow_lens_alerts</code> tables automatically when you run <code>migrate</code>.</td></tr>
+              <tr><td><strong>Listeners</strong></td><td>Summarizes completed, failed, and canceled runs so their history survives <code>workflow:prune</code>.</td></tr>
+              <tr><td><strong>Schedule</strong></td><td>Runs <code>workflow:recover</code> every minute (reporting its heartbeat to the dashboard) and runs the metrics and alerts tick every five minutes.</td></tr>
             </tbody>
           </table>
         </div>
 
         <h2 id="configuration">Configuration</h2>
-        <p>Every option has a default, so chain only what you change:</p>
+        <p>Every option has a sensible default, so chain only what you want to override:</p>
 
         <div class="code-block">
           <div class="code-bar"><span>src/main.rs</span><button class="copy-btn" type="button">Copy</button></div>
           <pre><code><span class="ty">WorkflowLens</span>::<span class="fn">new</span>()
-    .<span class="fn">path</span>(<span class="str">"/ops/workflows"</span>)                   <span class="cm">// serve it somewhere else</span>
-    .<span class="fn">settings_path</span>(<span class="str">"/var/lib/app/lens.json"</span>)  <span class="cm">// where the settings panel saves</span>
-    .<span class="fn">without_recover_schedule</span>()               <span class="cm">// you schedule `workflow:recover` yourself</span>
-    .<span class="fn">without_alerts_schedule</span>()                <span class="cm">// no metric snapshots or alerts</span></code></pre>
+    .<span class="fn">path</span>(<span class="str">"/ops/workflows"</span>)                   <span class="cm">// Serve the dashboard at a custom path</span>
+    .<span class="fn">settings_path</span>(<span class="str">"/var/lib/app/lens.json"</span>)  <span class="cm">// Store the settings file at a custom path</span>
+    .<span class="fn">without_recover_schedule</span>()               <span class="cm">// Skip scheduling `workflow:recover`</span>
+    .<span class="fn">without_alerts_schedule</span>()                <span class="cm">// Skip metric snapshots and alerts</span></code></pre>
         </div>
 
         <p>
-          Table names come from your workflow store config, so a renamed table needs no setting.
-          Access rules, read-only mode and alert channels are edited on the dashboard's
-          <strong>Settings</strong> page.
+          Table names are read automatically from your workflow store configuration, so renamed tables
+          require no extra setup. Access rules, read-only mode, and alert channels are edited live on
+          the dashboard's <strong>Settings</strong> page.
         </p>
 
         <div class="callout tip">
-          <span class="callout-title">Wiring it yourself</span>
+          <span class="callout-title">Wiring It Yourself</span>
           <p>
-            The provider is a shortcut. To take only some parts, call
+            The service provider is a convenient shortcut. If you only want specific pieces, call
             <code>workflow_lens::mount</code>, <code>history::listen</code>,
-            <code>audit::record_recover</code>, <code>alerts::tick</code> and the
-            <code>history</code> / <code>audit</code> / <code>metrics</code> <code>::migrate</code>
-            helpers yourself. The <a href="https://docs.rs/workflow-lens">API documentation</a> has the
-            compiled example.
+            <code>audit::record_recover</code>, <code>alerts::tick</code>, and the
+            <code>history</code>, <code>audit</code>, and <code>metrics</code> <code>::migrate</code>
+            helpers directly. See the <a href="https://docs.rs/workflow-lens">API documentation</a>
+            for a complete compiled example.
           </p>
         </div>
 
@@ -363,7 +373,7 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
         </p>
         <ul>
           <li><strong>Live entry state:</strong> displays exact sleep countdowns (<code>Sleeping · wakes in 1d 23h</code>), wait durations and timeout deadlines, and retry backoff schedules (<code>Attempt 1 failed · attempt 2 in 1m 52s</code>).</li>
-          <li><strong>Expected path:</strong> compares unfinished or failed runs against the latest completed run of the same workflow, normalizing record IDs inside wait tokens (<code>expense.*.approve</code>) and greying out unreached steps as <code>expected</code> or <code>not run</code>.</li>
+          <li><strong>Expected path:</strong> compares unfinished or failed runs against the latest completed run of the same workflow, normalizing record IDs inside wait tokens (<code>expense.*.approve</code>) and graying out unreached steps as <code>expected</code> or <code>not run</code>.</li>
           <li><strong>Framework limits:</strong> Laravel Rust records a step only when it returns, fails, or schedules a retry; <code>workflow::find</code> does not expose step output; and manual Retry removes the failed step row (Workflow Lens preserves a failure summary in <code>workflow_lens_audit</code>).</li>
         </ul>
 
@@ -421,10 +431,10 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
           or <code>7d</code> and scope to any single workflow.
         </p>
         <p>
-          Schedule <code>workflow_lens::alerts::tick</code> (alerts stay off until enabled in Settings)
-          every five minutes to persist buckets into <code>workflow_lens_metrics</code> across both
-          live and pruned history rows. Before snapshots exist, the page automatically falls back to
-          bucketing recent runs on the fly.
+          <code>WorkflowLens::new()</code> automatically schedules <code>workflow_lens::alerts::tick</code>
+          every five minutes (alerts remain off until enabled in Settings) to persist buckets into
+          <code>workflow_lens_metrics</code> across both live and pruned history rows. Before
+          snapshots exist, the page automatically falls back to bucketing recent runs on the fly.
         </p>
 
         <figure class="shot">
@@ -511,13 +521,13 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
 
         <h2 id="production-checklist">Production Checklist</h2>
         <ol>
-          <li><strong>Run migrations first:</strong> apply <code>workflow_tables</code> plus optional <code>history</code>, <code>audit</code>, and <code>metrics</code> migrations before enabling listeners.</li>
+          <li><strong>Run migrations first:</strong> run <code>./app migrate</code> so Laravel's workflow tables and the Workflow Lens tables are created before starting workers.</li>
           <li><strong>Verify proxy trust:</strong> set <code>middleware.trust_proxies([...])</code> and confirm external requests see their real IP or <code>403</code>.</li>
-          <li><strong>Persist settings file:</strong> ensure <code>Config.settings_path</code> lives on writable persistent storage across deploys.</li>
-          <li><strong>Run queue workers &amp; scheduler cron:</strong> keep <code>queue:work</code> supervised and <code>schedule:run</code> triggered every minute.</li>
+          <li><strong>Persist the settings file:</strong> ensure <code>.settings_path(...)</code> (or <code>Config.settings_path</code>) points to writable persistent storage that survives deploys.</li>
+          <li><strong>Run queue workers and scheduler:</strong> keep <code>queue:work</code> supervised and run <code>schedule:work</code> (or trigger <code>schedule:run</code> via cron every minute).</li>
           <li><strong>Keep read-only enabled by default:</strong> disable read-only only when operators need Retry, Cancel, Resume, or Recover actions.</li>
           <li><strong>Restrict Prometheus scraping:</strong> enable <code>/workflows/metrics</code> only after allowing your scraper's CIDR in IP rules.</li>
-          <li><strong>Test MariaDB URLs:</strong> always use <code>mariadb://</code> when connecting to MariaDB servers.</li>
+          <li><strong>Verify MariaDB URLs:</strong> always use <code>mariadb://</code> when connecting to MariaDB servers.</li>
         </ol>
 
         <footer class="doc-footer">
