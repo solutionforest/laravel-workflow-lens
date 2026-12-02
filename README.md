@@ -4,9 +4,9 @@
 
 Drop it into your Laravel Rust app, mount `/workflows`, and inspect every running, sleeping, waiting, and failed workflow in real time — with zero frontend build step and zero extra infrastructure.
 
-[Documentation](https://solutionforest.github.io/workflow-lens/) · [Interactive Cloud Demo](examples/cloud-demo) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[Documentation](https://solutionforest.github.io/workflow-lens/) · [Interactive Cloud Demo](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo) · [Changelog](https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md) · [Contributing](https://github.com/solutionforest/workflow-lens/blob/main/CONTRIBUTING.md)
 
-![Workflow Lens Dashboard](docs/screenshots/1-dashboard.png)
+![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/1-dashboard.png)
 
 ---
 
@@ -119,16 +119,16 @@ Laravel Rust gives you a rock-solid durable workflow engine. Once those workflow
 ## Screenshots
 
 ### Gantt Run Timeline & Expected Path
-![Run Timeline](docs/screenshots/11-timeline-failed.png)
+![Run Timeline](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/11-timeline-failed.png)
 
 ### Paused Board (Sleeping, Waiting for Token, Backoff)
-![Paused Board](docs/screenshots/14-paused-waiting.png)
+![Paused Board](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/14-paused-waiting.png)
 
 ### Failure Grouping & Recovery
-![Failures](docs/screenshots/18-failures.png)
+![Failures](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/18-failures.png)
 
 ### Pure-SVG 5-Minute Metrics & Trends
-![Metrics](docs/screenshots/22-metrics-trends.png)
+![Metrics](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/22-metrics-trends.png)
 
 > See all screens and walkthroughs in the **[Full Documentation](https://solutionforest.github.io/workflow-lens/)**.
 
@@ -144,7 +144,7 @@ Enable the database feature matching your app (`sqlite`, `postgres`, or `mysql` 
 
 ```toml
 [dependencies]
-workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", tag = "v0.2.1", features = ["postgres"] }
+workflow-lens = { version = "0.2", features = ["postgres"] }
 ```
 
 ### 2. Add migrations
@@ -206,7 +206,7 @@ Run `migrate`, start your server and `queue:work`, and open **`/workflows`**.
 
 Try Workflow Lens locally or deploy a public sandbox to **Laravel Cloud** in minutes:
 
-- **[`examples/cloud-demo`](examples/cloud-demo)** — A security-hardened public demo built for **Laravel Cloud** (PostgreSQL or local SQLite). Trigger real onboarding, approval wait, payment failure, and 2-day sleep workflows with one click, watch them execute live on an interactive **3D Three.js flowchart**, and explore every Workflow Lens screen locked down with immutable `ReadOnlySettings`.
+- **[`examples/cloud-demo`](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo)** — A security-hardened public demo built for **Laravel Cloud** (PostgreSQL or local SQLite). Trigger real onboarding, approval wait, payment failure, and 2-day sleep workflows with one click, watch them execute live on an interactive **3D Three.js flowchart**, and explore every Workflow Lens screen locked down with immutable `ReadOnlySettings`.
   ```shell
   cd examples/cloud-demo
   cp .env.example .env
@@ -214,13 +214,17 @@ Try Workflow Lens locally or deploy a public sandbox to **Laravel Cloud** in min
   cargo run -- migrate
   cargo run -- serve --port=8123
   ```
-- **[`examples/app`](examples/app)** — Minimal local playground with writable operator actions enabled so you can test retrying, cancelling, resuming, and bulk recovery from `/workflows`.
+- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Minimal local playground with writable operator actions enabled so you can test retrying, cancelling, resuming, and bulk recovery from `/workflows`.
 
 ---
 
 ## Documentation & Links
 
 - **[Full Documentation (GitHub Pages)](https://solutionforest.github.io/workflow-lens/)** — Configuration, IP access rules, reverse proxies, alerts, Prometheus, database matrix, and production checklist.
-- **[Changelog](CHANGELOG.md)** — Release history.
-- **[Contributing](CONTRIBUTING.md)** — Local test matrix, clippy/rustdoc gates, and PR guidelines.
-- **[Security](SECURITY.md)** — Vulnerability reporting and threat model.
+- **[Changelog](https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md)** — Release history.
+- **[Contributing](https://github.com/solutionforest/workflow-lens/blob/main/CONTRIBUTING.md)** — Local test matrix, clippy/rustdoc gates, and PR guidelines.
+- **[Security](https://github.com/solutionforest/workflow-lens/blob/main/SECURITY.md)** — Vulnerability reporting and threat model.
+
+## License
+
+Workflow Lens is open-source software licensed under the [MIT license](https://github.com/solutionforest/workflow-lens/blob/main/LICENSE). The embedded Instrument Sans and IBM Plex Mono fonts are under the SIL Open Font License 1.1.

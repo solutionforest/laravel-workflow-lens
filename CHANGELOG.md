@@ -6,6 +6,10 @@ All notable changes to Workflow Lens are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- MIT licence, and crates.io metadata (licence, homepage, docs.rs, a packaged-file allow-list). The README installs from crates.io (`workflow-lens = "0.2"`) and uses absolute links, so it renders on crates.io.
+- CI checks that the crates.io package builds on its own (`cargo publish --dry-run`).
+
 ## [0.2.1] - 2026-12-02
 
 ### Fixed

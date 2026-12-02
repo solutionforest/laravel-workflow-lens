@@ -74,6 +74,16 @@ jobs:
       # Security advisories, licences, banned crates and allowed sources (deny.toml).
       - run: cargo deny check
 
+  package:
+    name: package (crates.io dry run)
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Builds the .crate exactly as crates.io would receive it. A driver feature is needed
+      # because the crate builds alone here; in an app, the app's driver feature provides one.
+      - run: cargo publish --dry-run --features sqlite
+
   databases:
     name: database (${{ matrix.image }})
     runs-on: self-hosted
