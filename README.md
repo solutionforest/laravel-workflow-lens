@@ -76,6 +76,31 @@ See the **[Full Documentation](https://solutionforest.github.io/laravel-workflow
 
 ---
 
+## Who Can Open It
+
+By default only the IP rules decide (localhost at first). To use your app's own users, add a gate. It returns an operator, a read-only viewer, or `None` for 403:
+
+```rust
+use laravel_workflow_lens::{Actor, WorkflowLens};
+
+providers.add(WorkflowLens::new().authorize(|request| {
+    Box::pin(async move {
+        let user: Option<User> = request.user().await?; // your app's user model
+        Ok(user.and_then(|user| match () {
+            () if user.is_admin => Some(Actor::operator(user.email)),
+            () if user.is_staff => Some(Actor::viewer(user.email)),
+            () => None,
+        }))
+    })
+}));
+```
+
+- **Viewers** see runs but can't act or open Settings. **Operators** can do both, and the audit log records their name.
+- IP rules still apply. Call `.without_ip_rules()` to let the gate decide alone.
+- With a gate the routes run in the `web` group, so sessions and CSRF protection work.
+- `/workflows/metrics` is for scrapers without a session: it keeps its own switch and the IP rules (with `.without_ip_rules()`, the gate guards it too).
+- Upgrading: run `migrate` to add the audit log's name column.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

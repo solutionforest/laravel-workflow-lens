@@ -3,6 +3,54 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
+/// What a signed-in person may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Sees runs. Changes nothing, and can't open Settings.
+    Viewer,
+    /// Also retries, cancels, resumes, recovers and edits settings.
+    Operator,
+}
+
+/// Who a request comes from. Without an authorization gate every request that passes the IP
+/// rules is an unnamed operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    /// What they may do.
+    pub role: Role,
+    /// Written to the audit log, such as an email address.
+    pub name: Option<String>,
+}
+
+impl Actor {
+    /// An operator with no name.
+    #[must_use]
+    pub const fn anonymous() -> Self {
+        Self {
+            role: Role::Operator,
+            name: None,
+        }
+    }
+
+    /// An operator, named in the audit log.
+    #[must_use]
+    pub fn operator(name: impl Into<String>) -> Self {
+        Self {
+            role: Role::Operator,
+            name: Some(name.into()),
+        }
+    }
+
+    /// Someone who may look but not touch.
+    #[must_use]
+    pub fn viewer(name: impl Into<String>) -> Self {
+        Self {
+            role: Role::Viewer,
+            name: Some(name.into()),
+        }
+    }
+}
+
 /// What a matching rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -176,3 +176,6 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 @media (max-width: 700px) { .alert-grid { grid-template-columns: 1fr } }
 
 .tag.lost { background: var(--accent); border-color: var(--accent); color: #fff }
+
+/* A viewer can't open Settings or act, so don't point there. */
+.viewer a[href$="/settings"], .viewer .ro-note { display: none }

@@ -281,6 +281,7 @@ pub async fn retry_latest_failure() -> laravel::Result<Option<String>> {
                 run_id: run_id.clone(),
                 action: "retry".into(),
                 actor_ip: "demo-playground".into(),
+                actor: None,
                 detail: Some(detail),
             })
             .await;

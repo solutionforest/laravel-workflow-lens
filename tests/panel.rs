@@ -133,6 +133,7 @@ fn writable() -> (Panel, Log) {
 
 fn act(path: &str, form: &[(&str, &str)], htmx: bool) -> Req {
     Req {
+        actor: Actor::anonymous(),
         method: "POST".into(),
         path: path.into(),
         query: BTreeMap::new(),
@@ -147,6 +148,7 @@ fn act(path: &str, form: &[(&str, &str)], htmx: bool) -> Req {
 
 fn get(path: &str, ip: &str) -> Req {
     Req {
+        actor: Actor::anonymous(),
         method: "GET".into(),
         path: path.into(),
         query: BTreeMap::new(),
@@ -200,6 +202,7 @@ fn post(rules: &str, enabled: bool, htmx: bool, ip: &str) -> Req {
         form.insert("enabled".into(), "1".into());
     }
     Req {
+        actor: Actor::anonymous(),
         method: "POST".into(),
         path: "/settings".into(),
         query: BTreeMap::new(),
@@ -687,6 +690,7 @@ async fn failures_are_grouped_and_a_group_is_retried_and_audited() {
             run_id: "bbbbbbbb-2".into(),
             action: "retry".into(),
             actor_ip: "127.0.0.1".into(),
+            actor: None,
             detail: Some("step `charge` had failed after 3 tries: declined".into()),
         }]
     );
@@ -878,4 +882,61 @@ async fn archived_run_page_renders_its_summary() {
         panel().handle(get("/runs/nope", "127.0.0.1")).await.status,
         404
     );
+}
+
+#[tokio::test]
+async fn a_viewer_can_look_but_not_touch_or_open_settings() {
+    let (p, log) = writable();
+    let viewer = |mut req: Req| {
+        req.actor = Actor::viewer("v@example.com");
+        req
+    };
+    let page = p.handle(viewer(get("/runs/bbbbbbbb-2", "127.0.0.1"))).await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("<body class=\"viewer\">") && !page.body.contains(">Retry<"));
+    assert_eq!(
+        p.handle(viewer(get("/settings", "127.0.0.1"))).await.status,
+        403
+    );
+    for path in [
+        "/runs/bbbbbbbb-2/retry",
+        "/runs/bulk",
+        "/recover",
+        "/failures/x/retry",
+        "/settings",
+    ] {
+        assert_eq!(
+            p.handle(viewer(act(path, &[], true))).await.status,
+            403,
+            "{path}"
+        );
+    }
+    assert!(log.lock().unwrap().is_empty());
+    // The same panel still lets an operator act.
+    assert_eq!(
+        p.handle(act("/runs/bbbbbbbb-2/retry", &[], true))
+            .await
+            .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn the_audit_entry_names_the_operator() {
+    let (p, _, audit) = recovering(false);
+    let mut req = act("/runs/bbbbbbbb-2/retry", &[], true);
+    req.actor = Actor::operator("ops@example.com");
+    p.handle(req).await;
+    assert_eq!(
+        audit.lock().unwrap()[0].actor.as_deref(),
+        Some("ops@example.com")
+    );
+}
+
+#[tokio::test]
+async fn ip_rules_can_be_left_to_the_gate() {
+    let strict = panel();
+    assert_eq!(strict.handle(get("/", "8.8.8.8")).await.status, 403);
+    let gated = panel().without_ip_rules();
+    assert_eq!(gated.handle(get("/", "8.8.8.8")).await.status, 200);
 }

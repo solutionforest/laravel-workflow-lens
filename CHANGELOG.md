@@ -6,6 +6,12 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+### Added
+- Authorization gate (`WorkflowLens::authorize`, or `authorize` with a manual mount) with viewer and operator roles, `without_ip_rules`, and the operator's name in the audit log. Run `migrate` for the new column.
+
+### Changed
+- **Breaking** for custom `Source` implementations and direct `Panel` callers: `Req` has a new `actor` field, and `AuditEntry` / `AuditRow` have a new `actor` field.
+
 ## [0.2.4] - 2026-12-02
 
 ### Changed

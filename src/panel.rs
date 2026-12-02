@@ -12,7 +12,7 @@ use minijinja::{Environment, context};
 use crate::failures;
 use crate::metrics;
 use crate::paused;
-use crate::rules::{Access, Action, AlertSettings, Rule, Settings, parse_cidr};
+use crate::rules::{Access, Action, Actor, AlertSettings, Role, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
 use crate::source::{
     AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
@@ -47,6 +47,8 @@ pub struct Req {
     pub ip: IpAddr,
     /// True when the request carries `HX-Request` (a custom header a cross-site form can't set).
     pub htmx: bool,
+    /// Who is asking, as the adapter's authorization gate decided.
+    pub actor: Actor,
 }
 
 /// The panel's answer, for the adapter to turn into an HTTP response.
@@ -86,6 +88,7 @@ pub struct Panel {
     store: Box<dyn SettingsStore>,
     settings: RwLock<Settings>,
     env: Environment<'static>,
+    ip_rules: bool,
 }
 
 impl std::fmt::Debug for Panel {
@@ -147,7 +150,15 @@ impl Panel {
             store,
             settings,
             env,
+            ip_rules: true,
         }
+    }
+
+    /// Skip the IP rules. Only for an app whose authorization gate decides who gets in.
+    #[must_use]
+    pub fn without_ip_rules(mut self) -> Self {
+        self.ip_rules = false;
+        self
     }
 
     /// A copy of the settings in force.
@@ -160,8 +171,8 @@ impl Panel {
 
     /// Answer one request. Access rules and the on/off switch are checked first.
     pub async fn handle(&self, req: Req) -> Resp {
-        let settings = self.settings();
-        if settings.check(req.ip) == Access::Blocked {
+        let mut settings = self.settings();
+        if self.ip_rules && settings.check(req.ip) == Access::Blocked {
             return Resp::text(403, "Forbidden");
         }
         let is_settings = req.path == "/settings";
@@ -174,24 +185,41 @@ impl Panel {
             .split('/')
             .filter(|s| !s.is_empty())
             .collect();
-        match (req.method.as_str(), segments.as_slice()) {
-            ("GET" | "HEAD", []) => self.dashboard(None, &settings).await,
-            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(&settings).await,
+        let viewer = req.actor.role == Role::Viewer;
+        if viewer {
+            // One check covers every write there is or will be. Settings also hold secrets.
+            if !matches!(req.method.as_str(), "GET" | "HEAD") || is_settings {
+                return Resp::text(403, "Forbidden: your role can only view.");
+            }
+            settings.read_only = true;
+        }
+        let mut resp = self.route(&req, &settings, &segments).await;
+        if viewer {
+            // The stylesheet hides what a viewer can't open.
+            resp.body = resp.body.replacen("<body>", "<body class=\"viewer\">", 1);
+        }
+        resp
+    }
+
+    async fn route(&self, req: &Req, settings: &Settings, segments: &[&str]) -> Resp {
+        match (req.method.as_str(), segments) {
+            ("GET" | "HEAD", []) => self.dashboard(None, settings).await,
+            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(settings).await,
             ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
-            ("GET" | "HEAD", ["trends"]) => self.trends(&req, &settings).await,
-            ("GET" | "HEAD", ["metrics"]) => self.prometheus(&settings).await,
-            ("GET" | "HEAD", ["paused"]) => self.paused(&req, &settings).await,
-            ("GET" | "HEAD", ["failures"]) => self.failures(&req, None, &settings).await,
-            ("POST", ["failures", key, "retry"]) => self.retry_group(&req, &settings, key).await,
-            ("POST", ["recover"]) => self.recover(&req, &settings).await,
-            ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
-            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
+            ("GET" | "HEAD", ["trends"]) => self.trends(req, settings).await,
+            ("GET" | "HEAD", ["metrics"]) => self.prometheus(settings).await,
+            ("GET" | "HEAD", ["paused"]) => self.paused(req, settings).await,
+            ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
+            ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
+            ("POST", ["recover"]) => self.recover(req, settings).await,
+            ("GET" | "HEAD", ["runs"]) => self.runs(req, false, None, settings).await,
+            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(req, true, None, settings).await,
             // `/live`: htmx refreshes a live run from the same page, taking its `#run`.
-            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => self.run(id, &settings).await,
-            ("GET" | "HEAD", ["settings"]) => self.settings_page(&req, &settings, None),
-            ("POST", ["settings"]) => self.save_settings(&req, &settings),
-            ("POST", ["runs", "bulk"]) => self.bulk(&req, &settings).await,
-            ("POST", ["runs", id, action]) => self.act(&req, &settings, id, action).await,
+            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => self.run(id, settings).await,
+            ("GET" | "HEAD", ["settings"]) => self.settings_page(req, settings, None),
+            ("POST", ["settings"]) => self.save_settings(req, settings),
+            ("POST", ["runs", "bulk"]) => self.bulk(req, settings).await,
+            ("POST", ["runs", id, action]) => self.act(req, settings, id, action).await,
             ("GET" | "HEAD", ["assets", "htmx.js"]) => Resp {
                 status: 200,
                 content_type: "text/javascript; charset=utf-8",
@@ -415,6 +443,7 @@ impl Panel {
                 run_id: run_id.to_owned(),
                 action: action.to_owned(),
                 actor_ip: req.ip.to_string(),
+                actor: req.actor.name.clone(),
                 detail,
             })
             .await
@@ -853,7 +882,7 @@ impl Panel {
             alerts,
             rules,
         };
-        if next.check(req.ip) == Access::Blocked {
+        if self.ip_rules && next.check(req.ip) == Access::Blocked {
             return self.settings_page(
                 req,
                 current,

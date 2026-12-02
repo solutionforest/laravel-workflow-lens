@@ -118,8 +118,10 @@ pub struct AuditEntry {
     pub run_id: String,
     /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
-    /// Who asked: the client IP.
+    /// Where the request came from.
     pub actor_ip: String,
+    /// Who asked, when an authorization gate names them.
+    pub actor: Option<String>,
     /// What the action changed, e.g. the failed step a retry cleared.
     pub detail: Option<String>,
 }
@@ -129,8 +131,10 @@ pub struct AuditEntry {
 pub struct AuditRow {
     /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
-    /// Who asked: the client IP.
+    /// Where the request came from.
     pub actor_ip: Option<String>,
+    /// Who asked, when an authorization gate named them.
+    pub actor: Option<String>,
     /// What the action changed.
     pub detail: Option<String>,
     /// When (RFC 3339, UTC).

@@ -16,7 +16,7 @@ use crate::history;
 use crate::metrics;
 use crate::panel::{Panel, Req};
 use crate::paused;
-use crate::rules::Settings;
+use crate::rules::{Actor, Settings};
 use crate::settings::{FileSettings, SettingsStore};
 use crate::source::{
     AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, MetricSeries,
@@ -54,6 +54,37 @@ impl Default for Config {
 static PANEL: OnceLock<Panel> = OnceLock::new();
 static WAITS_TABLE: OnceLock<String> = OnceLock::new();
 static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
+static GATE: OnceLock<Gate> = OnceLock::new();
+static IGNORE_IP_RULES: OnceLock<()> = OnceLock::new();
+
+/// What an authorization gate returns: who this is, or `None` to refuse.
+pub type GateFuture<'a> = BoxFuture<'a, laravel::Result<Option<Actor>>>;
+
+pub(crate) type Gate = Arc<dyn for<'a> Fn(&'a Request) -> GateFuture<'a> + Send + Sync>;
+
+/// Decide who may open the dashboard, with your app's own authentication and policies. Call it
+/// before [`mount`], and mount in `routing.web` so the session is available.
+/// [`WorkflowLens::authorize`](crate::WorkflowLens::authorize) does both for you.
+///
+/// The IP rules still apply unless you also call [`ignore_ip_rules`]. The Prometheus endpoint
+/// and static assets don't ask the gate, because a scraper has no session.
+pub fn authorize<F>(gate: F)
+where
+    F: for<'a> Fn(&'a Request) -> GateFuture<'a> + Send + Sync + 'static,
+{
+    set_gate(Arc::new(gate));
+}
+
+pub(crate) fn set_gate(gate: Gate) {
+    // The dashboard mounts once per process, so the first gate wins.
+    let _ = GATE.set(gate);
+}
+
+/// Let the gate alone decide who gets in. Call before [`mount`]. It has no effect without a gate,
+/// so removing the gate can never open the dashboard to everyone.
+pub fn ignore_ip_rules() {
+    let _ = IGNORE_IP_RULES.set(());
+}
 
 /// Register the dashboard. Call it from the app's routes, e.g. `laravel_workflow_lens::mount(route, Config::default())`.
 ///
@@ -81,6 +112,11 @@ pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn Setti
         Arc::new(DbSource),
         store,
     );
+    let panel = if IGNORE_IP_RULES.get().is_some() && GATE.get().is_some() {
+        panel.without_ip_rules()
+    } else {
+        panel
+    };
     assert!(
         PANEL.set(panel).is_ok(),
         "laravel_workflow_lens::mount was called twice"
@@ -171,14 +207,27 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
             .map(|(k, v)| (decode(k), decode(v)))
             .collect()
     });
+    let path = if path.is_empty() { "/" } else { path };
+    let actor = match GATE.get() {
+        // A scraper has no session; `/metrics` keeps its own switch and the IP rules. Without
+        // IP rules there would be nothing left to guard it, so then the gate is asked.
+        Some(_)
+            if path.starts_with("/assets/")
+                || (path == "/metrics" && IGNORE_IP_RULES.get().is_none()) =>
+        {
+            Actor::anonymous()
+        }
+        Some(gate) => match gate(request).await? {
+            Some(actor) => actor,
+            None => return Ok((StatusCode::FORBIDDEN, "Forbidden").into_response()),
+        },
+        None => Actor::anonymous(),
+    };
     let resp = panel
         .handle(Req {
+            actor,
             method: request.method().to_string(),
-            path: if path.is_empty() {
-                "/".into()
-            } else {
-                path.into()
-            },
+            path: path.into(),
             query,
             form,
             ip: request.ip(),
@@ -786,6 +835,7 @@ mod tests {
                 run_id: failed.clone(),
                 action: "retry".into(),
                 actor_ip: "::1".into(),
+                actor: Some("ops@example.com".into()),
                 detail: Some("step `charge card` had failed".into()),
             };
             ok(DbSource.audit(entry.clone()).await)?;
@@ -793,10 +843,34 @@ mod tests {
             let connection = db::default_connection()?;
             audit::migrate(&connection).await?;
             audit::migrate(&connection).await?;
+            let entry_again = entry.clone();
             ok(DbSource.audit(entry).await)?;
             let log = ok(DbSource.audit_log(&failed).await)?;
             assert_eq!(log.len(), 1);
             assert_eq!(log[0].actor_ip.as_deref(), Some("::1"));
+            assert_eq!(log[0].actor.as_deref(), Some("ops@example.com"));
+
+            // A table from before the name column keeps working, then gains it on migrate.
+            connection
+                .schema()
+                .alter("workflow_lens_audit", |table| {
+                    table.drop_column("actor");
+                })
+                .await?;
+            let log = ok(DbSource.audit_log(&failed).await)?;
+            assert_eq!(log[0].actor, None);
+            ok(DbSource
+                .audit(AuditEntry {
+                    action: "cancel".into(),
+                    actor: Some("x".into()),
+                    ..entry_again.clone()
+                })
+                .await)?;
+            audit::migrate(&connection).await?;
+            ok(DbSource.audit(entry_again.clone()).await)?;
+            let log = ok(DbSource.audit_log(&failed).await)?;
+            assert_eq!(log.len(), 3);
+            assert_eq!(log[2].actor.as_deref(), Some("ops@example.com"));
             assert_eq!(ok(DbSource.last_recover().await)?, None);
 
             // Cancel goes through the framework.

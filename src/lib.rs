@@ -95,11 +95,11 @@ mod test_db;
 pub mod timeline;
 
 pub use panel::{Panel, Req, Resp};
-pub use rules::{Action, AlertSettings, Rule, Settings};
+pub use rules::{Action, Actor, AlertSettings, Role, Rule, Settings};
 pub use settings::{FileSettings, MemorySettings, ReadOnlySettings, SettingsStore};
 pub use source::{MetricPoint, MetricSeries, RunQuery, RunRow, Source, StepRow};
 
 #[cfg(feature = "laravel")]
-pub use laravel::{Config, mount, mount_with_store};
+pub use laravel::{Config, GateFuture, authorize, ignore_ip_rules, mount, mount_with_store};
 #[cfg(feature = "laravel")]
 pub use provider::WorkflowLens;
