@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflow Lens · Live on Laravel Cloud</title>
+  <meta name="description" content="Interactive public sandbox for Workflow Lens — a Waterline-style dashboard for Laravel Rust durable workflows running live on Laravel Cloud.">
+  <link rel="stylesheet" href="/workflows/assets/lens.css">
+  <style>
+    :root {
+      --bg-card: #ffffff;
+      --dark: #111110;
+      --dark-soft: #1c1c1a;
+      --dark-line: #2a2a27;
+      --accent: #f53003;
+      --accent-hover: #d82900;
+      --emerald: #10b981;
+    }
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: 40px 20px 56px;
+      background:
+        radial-gradient(1200px 520px at 50% -120px, rgba(245, 48, 3, 0.10), transparent 65%),
+        radial-gradient(900px 480px at 10% 10%, rgba(251, 191, 36, 0.08), transparent 60%),
+        linear-gradient(180deg, #faf7f4 0%, #fdfdfc 42%, #ffffff 100%);
+      color: var(--text);
+      font-family: var(--sans);
+    }
+    .shell {
+      max-width: 880px;
+      margin: 0 auto;
+    }
+    .card-main {
+      background: var(--bg-card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 36px 40px 30px;
+      box-shadow: 0 20px 60px rgba(27, 27, 24, 0.06);
+    }
+    .top-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font: 500 12px/1 var(--mono);
+      color: var(--muted);
+    }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+    }
+    h1.hero {
+      font-size: 46px;
+      line-height: 1.08;
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      margin: 0 0 28px;
+      display: block;
+    }
+    h1.hero em {
+      font-style: normal;
+      color: var(--accent);
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .stat-tile {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: #fff;
+    }
+    .stat-tile .k {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .stat-tile .v {
+      font: 600 20px/1.2 var(--mono);
+      letter-spacing: -0.02em;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .playground {
+      background: var(--dark);
+      color: #f5f5f2;
+      border-radius: 12px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+    }
+    .playground h2 {
+      font-family: var(--sans);
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      text-transform: none;
+      color: #fff;
+      margin: 0 0 8px;
+    }
+    .playground p.desc {
+      margin: 0 0 20px;
+      color: #a6a59e;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+    .actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .btn-demo {
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--dark-line);
+      background: var(--dark-soft);
+      color: #f5f5f2;
+      font: 500 13px/1 var(--sans);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: border-color .15s, background .15s;
+    }
+    .btn-demo:hover { border-color: #6b6a64; background: #262623 }
+    .btn-demo:disabled { opacity: 0.5; cursor: wait }
+    .btn-demo.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn-demo.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover) }
+    .btn-demo.ok { border-color: rgba(16, 185, 129, 0.45); color: #6ee7b7 }
+    .btn-demo.ok:hover { border-color: #10b981 }
+    .toast {
+      min-height: 22px;
+      font: 12px/1.5 var(--mono);
+      color: #d6d5cf;
+      margin-bottom: 14px;
+    }
+    .toast.err { color: #fca5a5 }
+    .toast.ok { color: #6ee7b7 }
+    .feed {
+      border: 1px solid var(--dark-line);
+      border-radius: 8px;
+      background: #161614;
+      overflow: hidden;
+    }
+    .feed-head {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--dark-line);
+      font: 500 11px/1 var(--mono);
+      letter-spacing: .07em;
+      text-transform: uppercase;
+      color: #8a8983;
+    }
+    .feed-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--dark-line);
+      font-size: 13px;
+      color: #f3f3ef;
+      text-decoration: none;
+    }
+    .feed-row:last-child { border-bottom: 0 }
+    .feed-row:hover { background: #1e1e1b }
+    .feed-left { display: flex; align-items: center; gap: 10px; min-width: 0 }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font: 500 10px/1 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      padding: 4px 7px;
+      border: 1px solid var(--dark-line);
+      border-radius: 4px;
+      background: #111110;
+    }
+    .badge i { width: 6px; height: 6px; border-radius: 1px; display: inline-block; background: #8a8983 }
+    .b-completed i { background: #10b981 }
+    .b-failed i { background: #f53003 }
+    .b-waiting i { background: #f59e0b }
+    .b-running i { background: #3b82f6 }
+    .b-pending i { background: #8b5cf6 }
+    .feed-id { font: 12px/1 var(--mono); color: #8a8983 }
+    .feed-link { font: 500 12px/1 var(--mono); color: #a6a59e; white-space: nowrap }
+    .feed-row:hover .feed-link { color: #fff }
+    .feed-empty { padding: 18px 14px; font-size: 13px; color: #8a8983; text-align: center }
+    .lens-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+    .lens-nav a {
+      height: 36px;
+      padding: 0 13px;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--text);
+      font: 500 13px/1 var(--sans);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .lens-nav a:hover { border-color: var(--text); background: var(--soft) }
+    .lens-nav a.open-main {
+      background: var(--text);
+      border-color: var(--text);
+      color: #fff;
+    }
+    .lens-nav a.open-main:hover { background: #000 }
+    .security-note {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px 14px;
+      background: var(--soft);
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 18px;
+    }
+    .security-note b { color: var(--text); font-weight: 600 }
+    .tech-line {
+      font: 12px/1.6 var(--mono);
+      color: var(--faint);
+      border-top: 1px solid var(--line);
+      padding-top: 14px;
+    }
+    .page-foot {
+      margin-top: 18px;
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .page-foot a:hover { color: var(--text); text-decoration: underline }
+    @media (max-width: 720px) {
+      .card-main { padding: 24px 20px }
+      h1.hero { font-size: 32px }
+      .stat-grid { grid-template-columns: repeat(2, 1fr) }
+    }
+    .flow-explainer { margin: 22px 0; padding: 18px; border: 1px solid #44413b; background: #1b1b19; }
+    .flow-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .flow-heading h3 { margin: 0; font-size: 1rem; }
+    .flow-heading label { display: flex; align-items: center; gap: 8px; font-size: .82rem; color: #d3cbc3; }
+    .flow-heading select { font: inherit; color: #fff; background: #272521; border: 1px solid #74695e; padding: 5px 8px; }
+    .flow-description { color: #d3cbc3; font-size: .88rem; line-height: 1.5; margin: 12px 0; }
+    .flow-body { display: grid; gap: 14px; }
+    .flow-stage { position: relative; display: none; overflow: hidden; border: 1px solid #3a3631;
+      background: radial-gradient(ellipse at 50% 40%, #332d26, #1d1b18 75%);
+      background-image: radial-gradient(ellipse at 50% 40%, #332d2600, #1d1b18 80%), linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px);
+      background-size: auto, 24px 24px, 24px 24px; }
+    .flow-explainer.has-3d .flow-stage { display: block; }
+    .flow-canvas { display: block; width: 100%; height: 360px; }
+    .flow-overlay { position: absolute; inset: 0; pointer-events: none; }
+    .flow-label, .flow-edge-label { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; transition: opacity .3s; }
+    .flow-label { padding: 3px 8px; font-size: .74rem; font-weight: 600; color: #1b1b19; background: #f7f3ec; border: 1px solid #1b1b19; border-radius: 4px; box-shadow: 0 2px 0 #00000055; }
+    .flow-label.is-active { color: #fff; background: #1b1b19; border-color: #ff8a5c; box-shadow: 0 0 0 2px #ff8a5c55; }
+    .flow-label.is-dim { opacity: .45; }
+    .flow-edge-label { padding: 1px 6px; font: 600 .66rem/1.4 ui-monospace, monospace; color: #e8e2da; background: #26231f; border: 1px solid #5d554b; border-radius: 99px; transform-origin: center; margin-top: 10px; }
+    .flow-edge-label.tone-yes { color: #a7f3d0; border-color: #2f6b55; }
+    .flow-edge-label.tone-no { color: #fecaca; border-color: #7f3b3b; }
+    .flow-edge-label.tone-retry { color: #fed7aa; border-color: #8a5a2b; }
+    .flow-edge-label.is-active { color: #1b1b19; background: #ff8a5c; border-color: #ff8a5c; }
+    .flow-legend { position: absolute; left: 10px; bottom: 8px; display: flex; gap: 10px; font-size: .7rem; color: #a59d92; }
+    .flow-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; vertical-align: -1px; }
+    .k-step::before { background: #a8dba8 } .k-wait::before { background: #c6b4f2 } .k-sleep::before { background: #f3d58a }
+    .k-decision::before { background: #f6c177; transform: rotate(45deg) scale(.8) } .k-fail::before { background: #f4a6b6 }
+    .flow-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "eyebrow steps" "title steps" "text steps" "controls steps" "live steps"; grid-template-rows: auto auto auto auto 1fr; gap: 10px 22px; min-width: 0; }
+    .flow-eyebrow { grid-area: eyebrow } .flow-step-title { grid-area: title } .flow-step-text { grid-area: text }
+    .flow-controls { grid-area: controls } .flow-steps { grid-area: steps } .flow-live { grid-area: live }
+    .flow-eyebrow { margin: 0; font: 600 .7rem/1 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; color: #ff956b; }
+    .flow-step-title { margin: 0; font-size: 1.05rem; color: #fff; }
+    .flow-step-text { margin: 0; min-height: 4.5em; font-size: .86rem; line-height: 1.5; color: #d3cbc3; }
+    .flow-controls { display: flex; gap: 6px; }
+    .flow-controls button { flex: 1; font: inherit; font-size: .8rem; padding: 7px 8px; color: #e8e2da; background: #272521; border: 1px solid #5d554b; cursor: pointer; }
+    .flow-controls button.primary { color: #1b1b19; background: #ff956b; border-color: #ff956b; font-weight: 600; }
+    .flow-controls button:disabled { opacity: .4; cursor: default; }
+    .flow-controls button:focus-visible, .flow-steps button:focus-visible { outline: 2px solid #ff956b; outline-offset: 2px; }
+    .flow-steps { margin: 0; padding: 0; list-style: none; border-top: 1px dashed #4a453e; }
+    .flow-steps button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 4px; font: inherit; font-size: .82rem; text-align: left; color: #c9c1b6; background: none; border: 0; border-bottom: 1px solid #2e2b27; cursor: pointer; }
+    .flow-steps .n { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid #5d554b; border-radius: 50%; font-size: .7rem; }
+    .flow-steps li.is-done .n { color: #1b1b19; background: #6ee7b7; border-color: #6ee7b7; }
+    .flow-steps li[aria-current="step"] button { color: #fff; background: #34261e; font-weight: 600; }
+    .flow-steps li[aria-current="step"] .n { color: #1b1b19; background: #ff956b; border-color: #ff956b; }
+    .flow-live { display: flex; flex-direction: column; gap: 4px; font-size: .8rem; color: #e3dcd4; }
+    .flow-live a { color: #ffb79b; }
+    @media (max-width: 760px) {
+      .flow-side { grid-template-columns: 1fr; grid-template-areas: "eyebrow" "title" "text" "controls" "steps" "live"; grid-template-rows: none; }
+      .flow-canvas { height: 300px; }
+    }
+    @media (max-width: 470px) {
+      .flow-explainer { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <main class="card-main">
+      <div class="top-meta">
+        <span>Workflow Lens · live on Laravel Cloud</span>
+        <span class="live-pill"><span class="live-dot"></span>live · updated every 2s</span>
+      </div>
+
+      <h1 class="hero">Watch <em>Laravel Rust</em> durable workflows happen live.</h1>
+
+      <div class="stat-grid">
+        <div class="stat-tile"><span class="k">Running for</span><span class="v" id="st-uptime">—</span></div>
+        <div class="stat-tile"><span class="k">Workflow runs</span><span class="v" id="st-runs">—</span></div>
+        <div class="stat-tile"><span class="k">Memory used</span><span class="v" id="st-mem">—</span></div>
+        <div class="stat-tile"><span class="k">Binary size</span><span class="v" id="st-bin">—</span></div>
+      </div>
+
+      <section class="playground">
+        <h2>Try real durable workflows — zero setup.</h2>
+        <p class="desc">
+          Every button starts real <code>laravel::workflow</code> runs inside this single Rust binary.
+          Watch them step, sleep, wait for approval, fail, and recover — then open Workflow Lens to inspect Gantt timelines, paused queues, grouped failures, and pure-SVG metrics.
+        </p>
+
+        <div class="actions-row">
+          <button class="btn-demo primary" data-post="/demo/trigger/showcase">Seed full showcase</button>
+          <button class="btn-demo" data-post="/demo/trigger/onboard">Multi-step onboarding</button>
+          <button class="btn-demo" data-post="/demo/trigger/approval">Approval wait</button>
+          <button class="btn-demo" data-post="/demo/trigger/failure">Payment failure</button>
+          <button class="btn-demo" data-post="/demo/trigger/sleep">2-day sleep</button>
+        </div>
+
+        <div class="actions-row">
+          <button class="btn-demo ok" data-post="/demo/approve">Approve latest wait</button>
+          <button class="btn-demo ok" data-post="/demo/retry-failed">Retry latest failure</button>
+        </div>
+
+        <div id="toast" class="toast">Ready. Click any scenario above or jump straight into Workflow Lens.</div>
+
+        <section class="flow-explainer" id="flow-explainer" aria-labelledby="flow-title">
+          <div class="flow-heading">
+            <h3 id="flow-title">Follow a workflow</h3>
+            <label for="flow-scenario">Scenario
+              <select id="flow-scenario">
+                <option value="approval">Expense approval</option>
+                <option value="onboard">Onboarding</option>
+                <option value="failure">Payment recovery</option>
+                <option value="sleep">Scheduled email</option>
+              </select>
+            </label>
+          </div>
+          <p class="flow-description" id="flow-description">A person must approve before money moves. The run waits as long as it takes, without holding a worker.</p>
+          <div class="flow-body">
+            <div class="flow-stage">
+              <canvas class="flow-canvas" id="flow-canvas" aria-hidden="true" hidden></canvas>
+              <div class="flow-overlay" id="flow-overlay" aria-hidden="true" hidden></div>
+              <div class="flow-legend" aria-hidden="true"><span class="k-step">step</span><span class="k-wait">wait</span><span class="k-sleep">sleep</span><span class="k-decision">decision</span><span class="k-fail">failed</span></div>
+            </div>
+            <aside class="flow-side">
+              <p class="flow-eyebrow" id="flow-eyebrow">Overview</p>
+              <h4 class="flow-step-title" id="flow-step-title">Expense approval</h4>
+              <p class="flow-step-text" id="flow-step-text" aria-live="polite"></p>
+              <div class="flow-controls">
+                <button type="button" id="flow-back">← Back</button>
+                <button type="button" id="flow-next" class="primary">Start →</button>
+                <button type="button" id="flow-play">▶ Play</button>
+              </div>
+              <ol class="flow-steps" id="flow-steps" aria-label="Workflow steps"></ol>
+              <div class="flow-live">
+                <span id="flow-status" role="status"></span>
+                <a id="flow-run-link" hidden>Inspect this run →</a>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <div class="feed">
+          <div class="feed-head">
+            <span>Recent live runs</span>
+            <span id="feed-summary">0 runs</span>
+          </div>
+          <div id="feed-rows"><div class="feed-empty">Loading live runs…</div></div>
+        </div>
+      </section>
+
+      <nav class="lens-nav" aria-label="Workflow Lens screens">
+        <a class="open-main" href="/workflows">Open Workflow Lens →</a>
+        <a href="/workflows/catalog">Workflows</a>
+        <a href="/workflows/runs">Runs</a>
+        <a href="/workflows/paused">Paused</a>
+        <a href="/workflows/failures">Failures</a>
+        <a href="/workflows/trends?window=1h">SVG Metrics</a>
+        <a href="/workflows/metrics">Prometheus</a>
+      </nav>
+
+      <div class="security-note">
+        <b>Public sandbox security:</b> Workflow Lens is mounted with immutable <code>ReadOnlySettings</code>
+        (settings writes, webhooks, email relays, and destructive actions are locked off). Demo triggers are
+        CSRF-guarded, fixed-payload, rate-limited per IP, and auto-pruned.
+      </div>
+
+      <div class="tech-line" id="tech-line">
+        laravel-rust 0.1.4 · workflow-lens 0.2.0 · single Rust binary
+      </div>
+    </main>
+
+    <footer class="page-foot">
+      <a href="/workflows">Dashboard</a>
+      <a href="https://solutionforest.github.io/workflow-lens/" rel="noopener">Documentation</a>
+      <a href="https://github.com/solutionforest/workflow-lens" rel="noopener">GitHub</a>
+    </footer>
+  </div>
+
+  <script type="module" src="/demo-assets/flow.js"></script>
+  <script>
+  (() => {
+    const toast = document.getElementById("toast");
+    const setToast = (msg, kind = "") => {
+      toast.textContent = msg;
+      toast.className = "toast" + (kind ? " " + kind : "");
+    };
+
+    const escapeHtml = (s) =>
+      String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/stats", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = await res.json();
+        document.getElementById("st-uptime").textContent = d.uptime;
+        document.getElementById("st-runs").textContent = d.total_runs.toLocaleString();
+        document.getElementById("st-mem").textContent = d.memory;
+        document.getElementById("st-bin").textContent = d.binary_size;
+        document.getElementById("tech-line").textContent = d.runtime;
+        document.getElementById("feed-summary").textContent =
+          `${d.counts.completed} ok · ${d.counts.waiting} waiting · ${d.counts.failed} failed`;
+
+        const box = document.getElementById("feed-rows");
+        if (!d.recent.length) {
+          box.innerHTML = '<div class="feed-empty">No runs yet — click "Seed full showcase" above.</div>';
+          return;
+        }
+        box.innerHTML = d.recent.map((r) => `
+          <a class="feed-row" href="/workflows/runs/${encodeURIComponent(r.id)}">
+            <span class="feed-left">
+              <span class="badge b-${escapeHtml(r.status)}"><i></i>${escapeHtml(r.status)}</span>
+              <strong>${escapeHtml(r.workflow)}</strong>
+              <span class="feed-id">…${escapeHtml(r.id.slice(-8))}</span>
+            </span>
+            <span class="feed-link">Inspect timeline →</span>
+          </a>
+        `).join("");
+      } catch {
+        // Ignore transient network hiccups during polling.
+      }
+    }
+
+    document.querySelectorAll("button[data-post]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const res = await fetch(btn.dataset.post, {
+            method: "POST",
+            headers: { "X-Demo-Request": "1" }
+          });
+          const body = await res.json().catch(() => ({ message: res.statusText }));
+          setToast(body.message || (res.ok ? "Done." : "Request failed."), res.ok ? "ok" : "err");
+          if (res.ok && body.run_id) {
+            document.dispatchEvent(new CustomEvent("demo:run-started", {
+              detail: { scenario: btn.dataset.post.split("/").pop(), runId: body.run_id }
+            }));
+          }
+          await refresh();
+        } catch {
+          setToast("Request failed. Try again.", "err");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    refresh();
+    setInterval(refresh, 2000);
+  })();
+  </script>
+</body>
+</html>

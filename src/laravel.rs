@@ -61,14 +61,25 @@ static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
 ///
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount(route: &mut Router, config: Config) {
-    let _ = WAITS_TABLE.set(config.waits_table.clone());
     let _ = SETTINGS_PATH.set(config.settings_path.clone());
+    let store = Box::new(FileSettings(config.settings_path.clone()));
+    mount_with_store(route, config, store);
+}
+
+/// Register the dashboard with a custom [`SettingsStore`], such as
+/// [`ReadOnlySettings`](crate::ReadOnlySettings) for a locked public demo.
+///
+/// # Panics
+///
+/// Panics if called twice: one app mounts one dashboard.
+pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn SettingsStore>) {
+    let _ = WAITS_TABLE.set(config.waits_table);
     let panel = Panel::new(
         &config.prefix,
         &config.runs_table,
         &config.steps_table,
         Arc::new(DbSource),
-        Box::new(FileSettings(config.settings_path)),
+        store,
     );
     assert!(
         PANEL.set(panel).is_ok(),
@@ -239,11 +250,13 @@ pub(crate) fn runs_table() -> &'static str {
 }
 
 pub(crate) fn active_settings() -> Settings {
-    let path = SETTINGS_PATH
-        .get()
-        .cloned()
-        .unwrap_or_else(|| Config::default().settings_path);
-    FileSettings(path).load()
+    if let Some(path) = SETTINGS_PATH.get() {
+        return FileSettings(path.clone()).load();
+    }
+    if let Some(panel) = PANEL.get() {
+        return panel.settings();
+    }
+    FileSettings(Config::default().settings_path).load()
 }
 
 fn steps_table() -> &'static str {
@@ -277,14 +290,6 @@ pub(crate) fn row(
         created_at: created_at.to_string(),
         finished_at: finished_at.map(|t| t.to_string()),
         waiting_for: Vec::new(),
-    }
-}
-
-fn text(value: &serde_json::Value, key: &str) -> Option<String> {
-    match value.get(key)? {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
     }
 }
 
@@ -375,37 +380,32 @@ impl Source for DbSource {
             let Some(info) = workflow::find(id).await.map_err(|e| e.to_string())? else {
                 return Ok(None);
             };
-            let json = serde_json::to_value(&info).map_err(|e| e.to_string())?;
             let run = RunRow {
-                id: id.to_string(),
-                workflow: text(&json, "workflow").unwrap_or_default(),
-                status: text(&json, "status").unwrap_or_default(),
-                error: text(&json, "error"),
-                wake_at: text(&json, "wake_at"),
-                created_at: text(&json, "created_at").unwrap_or_default(),
-                finished_at: text(&json, "finished_at"),
+                id: info.id().to_string(),
+                workflow: info.workflow().to_owned(),
+                status: info.status().to_string(),
+                error: info.error().map(str::to_owned),
+                wake_at: info.wake_at().map(|time| time.to_string()),
+                created_at: info.created_at().to_string(),
+                finished_at: info.finished_at().map(|time| time.to_string()),
                 waiting_for: info.waiting_for().map(str::to_owned).collect(),
             };
-            let steps = json["steps"].as_array().map_or_default(|steps| {
-                steps
-                    .iter()
-                    .map(|s| StepRow {
-                        kind: text(s, "kind").unwrap_or_default(),
-                        name: text(s, "name").unwrap_or_default(),
-                        status: text(s, "status").unwrap_or_default(),
-                        tries: s["tries"]
-                            .as_u64()
-                            .and_then(|n| u32::try_from(n).ok())
-                            .unwrap_or(0),
-                        output: text(s, "output"),
-                        error: text(s, "error"),
-                        wake_at: text(s, "wake_at"),
-                        started_at: text(s, "started_at"),
-                        finished_at: text(s, "finished_at"),
-                        timed_out: s["timed_out"].as_bool().unwrap_or(false),
-                    })
-                    .collect()
-            });
+            let steps = info
+                .steps()
+                .iter()
+                .map(|step| StepRow {
+                    kind: step.kind().as_str().to_owned(),
+                    name: step.name().to_owned(),
+                    status: step.status().as_str().to_owned(),
+                    tries: step.tries(),
+                    output: None,
+                    error: step.error().map(str::to_owned),
+                    wake_at: step.wake_at().map(|time| time.to_string()),
+                    started_at: Some(step.started_at().to_string()),
+                    finished_at: step.finished_at().map(|time| time.to_string()),
+                    timed_out: step.timed_out(),
+                })
+                .collect();
             Ok(Some((run, steps)))
         })
     }

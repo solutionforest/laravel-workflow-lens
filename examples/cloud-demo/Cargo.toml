@@ -1,0 +1,28 @@
+[package]
+name = "workflow-lens-cloud-demo"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["sqlite"]
+sqlite = ["laravel/database-sqlite", "workflow-lens/sqlite"]
+postgres = ["laravel/database-postgres", "workflow-lens/postgres"]
+mysql = ["laravel/database-mysql", "workflow-lens/mysql"]
+
+[dependencies]
+jiff = "1"
+laravel = { package = "laravel-rust", version = "0.1.4" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+workflow-lens = { path = "../..", default-features = false, features = ["laravel"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+cast_precision_loss = "allow"
+module_name_repetitions = "allow"
