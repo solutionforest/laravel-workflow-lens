@@ -11,9 +11,13 @@ use laravel::prelude::*;
 use laravel::view::Html;
 use laravel::workflow::{self, RunId};
 
+use crate::history;
 use crate::panel::{Panel, Req};
 use crate::settings::FileSettings;
-use crate::source::{BoxFuture, RunQuery, RunRow, Source, SourceResult, StepRow};
+use crate::source::{
+    BoxFuture, HistoryQuery, HistoryRow, RunQuery, RunRow, Source, SourceResult, StepRow,
+    WorkflowSummary,
+};
 
 /// How the app mounts the dashboard.
 #[derive(Debug, Clone)]
@@ -75,6 +79,10 @@ struct PostForm {
     action: Option<String>,
     ids: Option<String>,
     status: Option<String>,
+    from: Option<String>,
+    through: Option<String>,
+    search: Option<String>,
+    page: Option<String>,
     workflow: Option<String>,
 }
 
@@ -95,6 +103,10 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
         ("action", form.action),
         ("ids", form.ids),
         ("status", form.status),
+        ("from", form.from),
+        ("through", form.through),
+        ("search", form.search),
+        ("page", form.page),
         ("workflow", form.workflow),
     ] {
         if let Some(value) = value {
@@ -172,7 +184,7 @@ fn decode(text: &str) -> String {
 /// Run detail goes through the public `workflow::find`, which works with any store.
 pub struct DbSource;
 
-type RunTuple = (
+pub(crate) type RunTuple = (
     String,
     String,
     String,
@@ -181,7 +193,7 @@ type RunTuple = (
     Timestamp,
     Option<Timestamp>,
 );
-const COLUMNS: [&str; 7] = [
+pub(crate) const COLUMNS: [&str; 7] = [
     "id",
     "workflow",
     "status",
@@ -199,7 +211,9 @@ fn steps_table() -> &'static str {
     PANEL.get().map_or("workflow_steps", |p| p.steps_table())
 }
 
-fn row((id, workflow, status, error, wake_at, created_at, finished_at): RunTuple) -> RunRow {
+pub(crate) fn row(
+    (id, workflow, status, error, wake_at, created_at, finished_at): RunTuple,
+) -> RunRow {
     RunRow {
         id,
         workflow,
@@ -238,6 +252,23 @@ impl Source for DbSource {
                 .map_err(|e| e.to_string())?;
             Ok(rows.into_iter().map(row).collect())
         })
+    }
+
+    fn history(&self, query: HistoryQuery) -> BoxFuture<'_, SourceResult<Vec<HistoryRow>>> {
+        Box::pin(async move {
+            history::search(table(), query)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn workflows(&self) -> BoxFuture<'_, SourceResult<Vec<WorkflowSummary>>> {
+        Box::pin(async { history::workflows(table()).await.map_err(|e| e.to_string()) })
+    }
+
+    fn archived_run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<HistoryRow>>> {
+        let id = id.to_owned();
+        Box::pin(async move { history::archived_run(&id).await.map_err(|e| e.to_string()) })
     }
 
     fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<crate::source::RunDetail>>> {

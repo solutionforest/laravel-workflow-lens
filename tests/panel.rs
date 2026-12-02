@@ -363,3 +363,81 @@ async fn runs_page_renders_with_filters() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.body.contains("workflow=a%26b"));
 }
+
+#[tokio::test]
+async fn workflow_catalog_links_to_run_history() {
+    let resp = panel().handle(get("/catalog", "127.0.0.1")).await;
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert!(resp.body.contains("/workflows/runs?workflow=order"));
+    assert!(resp.body.contains("50.0%"));
+}
+
+#[tokio::test]
+async fn run_history_pages_preserve_filters_and_reject_bad_dates() {
+    let rows = (1..=51)
+        .rev()
+        .map(|n| row(&format!("run-{n:03}"), "order", "completed"))
+        .collect();
+    let panel = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Fake(rows, Log::default())),
+        Box::new(MemorySettings::default()),
+    );
+    let mut req = get("/runs", "127.0.0.1");
+    req.query.extend([
+        ("from".into(), "2026-12-02".into()),
+        ("through".into(), "2026-12-02".into()),
+        ("search".into(), "run-".into()),
+    ]);
+    let first = panel.handle(req.clone()).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert!(first.body.contains("search=run-&amp;page=2"));
+    assert!(!first.body.contains("run-001"));
+
+    req.query.insert("page".into(), "2".into());
+    let last = panel.handle(req.clone()).await;
+    assert_eq!(last.status, 200, "{}", last.body);
+    assert!(last.body.contains("run-001"));
+    assert!(last.body.contains("search=run-&amp;page=1"));
+    assert!(!last.body.contains(">Next<"));
+
+    req.query.insert("through".into(), "2026-12-01".into());
+    assert_eq!(panel.handle(req).await.status, 400);
+}
+
+#[tokio::test]
+async fn stylesheet_with_embedded_fonts_is_served_even_when_disabled() {
+    let p = panel();
+    let page = p.handle(get("/", "127.0.0.1")).await;
+    assert!(page.body.contains("/workflows/assets/lens.css"));
+
+    p.handle(post("allow 127.0.0.1", false, true, "127.0.0.1"))
+        .await;
+    let css = p.handle(get("/assets/lens.css", "127.0.0.1")).await;
+    assert_eq!(css.status, 200);
+    assert_eq!(css.content_type, "text/css; charset=utf-8");
+    assert!(css.body.contains("font-family:\"Instrument Sans\""));
+    assert!(css.body.contains("data:font/woff2;base64,"));
+    assert!(
+        !css.body.contains("https://"),
+        "fonts must not load from a CDN"
+    );
+    // Assets are not a way around the blocked IP rules.
+    assert_eq!(
+        p.handle(get("/assets/lens.css", "10.9.9.9")).await.status,
+        403
+    );
+}
+
+#[tokio::test]
+async fn live_runs_are_not_labelled_archived() {
+    let r = panel().handle(get("/", "127.0.0.1")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body.contains("failed") && !r.body.contains(">Archived<"),
+        "{}",
+        r.body
+    );
+}

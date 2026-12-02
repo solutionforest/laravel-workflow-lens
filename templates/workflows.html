@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block body %}
+<section class="head"><p class="eyebrow">Catalog</p><h1>Workflows</h1>
+<p class="sub">Outcomes and timing for each workflow. Select one to open its run history.</p></section>
+<section class="section"><div class="panel">
+{% if workflows %}
+<table><thead><tr><th>Workflow</th><th>Runs</th><th>Success rate</th><th>Average</th><th>p95</th><th>Last failure (UTC)</th></tr></thead><tbody>
+{% for w in workflows %}
+<tr>
+<td><a class="table-link" href="{{ base }}/runs?workflow={{ w.workflow|urlencode }}"><b>{{ w.workflow }}</b></a></td>
+<td class="num">{{ w.total }}</td>
+<td class="num">{% if w.success_rate is not none %}{{ w.success_rate|round(1) }}%{% else %}<span class="faint">—</span>{% endif %}</td>
+<td class="num">{% if w.average_ms is not none %}{{ (w.average_ms / 1000)|round(3) }} s{% else %}<span class="faint">—</span>{% endif %}</td>
+<td class="num">{% if w.p95_ms is not none %}{{ (w.p95_ms / 1000)|round(3) }} s{% else %}<span class="faint">—</span>{% endif %}</td>
+<td class="when">{% if w.latest_failure %}{{ w.latest_failure[:19]|replace("T", " ") }}{% else %}<span class="faint">—</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table>
+{% else %}<div class="empty">No workflows have run yet.</div>{% endif %}
+</div>
+<p class="faint" style="margin:14px 0 0;font-size:14px">Based on the latest {{ sample }} runs. Success rate is the share of finished runs that completed. Durations are elapsed time from start to finish.</p></section>
+{% endblock %}
