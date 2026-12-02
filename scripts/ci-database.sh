@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start a throwaway database container, run the database tests against it, and remove it.
-# `services:` can't be used: the self-hosted runner itself runs in a container.
+# Works the same on GitHub-hosted runners and locally: all it needs is Docker.
 # Usage: ci-database.sh postgres:16|mysql:8|mariadb:10.11
 set -euo pipefail
 image=$1
