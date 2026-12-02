@@ -27,7 +27,11 @@ pub fn group(failures: Vec<Failure>) -> Vec<Group> {
             .clone()
             .or_else(|| failure.run.error.clone())
             .unwrap_or_default();
-        let key = key(&failure.run.workflow, failure.step.as_deref(), &error);
+        let key = key(
+            &failure.run.workflow,
+            failure.step.as_deref(),
+            &shape(&error),
+        );
         let at = failure.run.finished_at.clone();
         let index = match groups.iter().position(|g| g.key == key) {
             Some(index) => index,
@@ -60,6 +64,41 @@ pub fn group(failures: Vec<Failure>) -> Vec<Group> {
     }
     groups.sort_by(|a, b| (b.count, &b.latest, &a.key).cmp(&(a.count, &a.latest, &b.key)));
     groups
+}
+
+/// The error with its IDs and numbers blanked, so "order 17 declined" and "order 18 declined"
+/// (or two runs' UUIDs) group together. The group still shows the first run's full error.
+fn shape(error: &str) -> String {
+    let mut out = String::with_capacity(error.len());
+    let mut chars = error.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_hexdigit() {
+            // A run of hex digits and dashes (UUIDs, hashes) or plain digits counts as one ID
+            // when it holds a digit; otherwise it is an ordinary word like "face" or "add".
+            let mut token = c.to_string();
+            while let Some(&n) = chars.peek() {
+                if n.is_ascii_hexdigit() || n == '-' {
+                    token.push(n);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let word_char = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let starts_word = word_char(out.chars().last());
+            if token.chars().any(|c| c.is_ascii_digit())
+                && !starts_word
+                && !word_char(chars.peek().copied())
+            {
+                out.push('#');
+            } else {
+                out.push_str(&token);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// FNV-1a: stable across builds, unlike the standard hasher.
@@ -108,5 +147,31 @@ mod tests {
         // Equal sizes: the most recent failure first.
         assert_eq!(groups[1].error, "timeout");
         assert_eq!(groups[0].key.len(), 16);
+    }
+
+    #[test]
+    fn ids_and_numbers_in_errors_do_not_split_a_group() {
+        let groups = group(vec![
+            failure(
+                "a",
+                "expense",
+                "approve",
+                "token `expense.7.approve` owned by run `01a23629-6546-71f4-80df-48531583d137`",
+                1,
+            ),
+            failure(
+                "b",
+                "expense",
+                "approve",
+                "token `expense.8.approve` owned by run `01a23629-6548-7ffb-8473-5fd738ee93e1`",
+                2,
+            ),
+            failure("c", "expense", "approve", "card declined", 3),
+        ]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].count, 2);
+        // Ordinary words made of hex letters stay as they are.
+        assert_eq!(shape("bad face at step 3"), "bad face at step #");
+        assert_eq!(shape("user_42 failed"), "user_42 failed");
     }
 }
