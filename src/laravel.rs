@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use jiff::{SignedDuration, Timestamp};
-use laravel::config::queue::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::view::Html;
@@ -258,44 +257,41 @@ fn text(value: &serde_json::Value, key: &str) -> Option<String> {
     }
 }
 
-/// Put the advance job for `id` on its database queue. `false` for other queue drivers.
+/// Stands in for the framework's private advance job (`laravel-rust` 0.1.4): the same name and
+/// data, so a worker runs the framework's own handler for it. Not registered with `#[job]`, so
+/// it never claims the name; `handle` only runs if the framework stops registering that name.
+#[derive(serde::Serialize, serde::Deserialize, laravel::queue::Queueable)]
+struct Advance {
+    run_id: RunId,
+}
+
+impl laravel::queue::Job for Advance {
+    const NAME: &'static str = "laravel.workflow.advance.v1";
+
+    async fn handle(self, _: &laravel::queue::Attempt) -> laravel::Result<()> {
+        Err(laravel::Error::msg(
+            "workflow-lens: the framework no longer handles `laravel.workflow.advance.v1`",
+        ))
+    }
+}
+
+/// Queue the job that advances `id`, through the framework's own dispatch, on the run's
+/// connection and queue, as the framework does when a run wakes. Works with every queue driver.
 async fn queue_advance(id: RunId) -> laravel::Result<bool> {
     let key = id.to_string();
     let rows: Vec<(String, String, String)> = db::table(table())
         .select(["workflow", "connection", "queue"])
-        .filter(col("id").eq(key.clone()))
+        .filter(col("id").eq(key))
         .limit(1)
         .get()
         .await?;
     let Some((workflow, connection, queue)) = rows.into_iter().next() else {
         return Ok(false);
     };
-    let config = laravel::config();
-    let Some(ConnectionConfig::Database(settings)) = config.queue.connections.get(&connection)
-    else {
-        return Ok(false);
-    };
-    let jobs = match &settings.connection {
-        Some(name) => db::connection(name)?,
-        None => db::default_connection()?,
-    };
-    let now = Timestamp::now();
-    let payload = serde_json::json!({
-        "version": 1,
-        "id": RunId::generate().to_string(),
-        "job": "laravel.workflow.advance.v1",
-        "display_name": format!("workflow {}", workflow.rsplit("::").next().unwrap_or(&workflow)),
-        "data": { "run_id": key },
-        "dispatched_at": now.as_second(),
-    });
-    jobs.table(settings.table.as_str())
-        .insert(db::values! {
-            queue: queue,
-            payload: payload.to_string(),
-            attempts: 0,
-            available_at: now,
-            created_at: now,
-        })
+    laravel::queue::dispatch(Advance { run_id: id })
+        .on_connection(connection)
+        .on_queue(queue)
+        .display_name(format!("workflow {workflow}"))
         .await?;
     Ok(true)
 }
@@ -418,8 +414,8 @@ impl Source for DbSource {
         })
     }
 
-    /// The framework's dispatch of its advance job is private, so for a `database` queue this
-    /// writes the job row itself, in the payload format that driver reads (`laravel-rust` 0.1.4).
+    /// The framework's advance job is private, so this dispatches a stand-in with the same name and
+    /// data (see [`Advance`]).
     fn requeue(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let id = id.parse::<RunId>();
         Box::pin(async move {
@@ -608,5 +604,83 @@ impl Source for DbSource {
                 .map_err(|e| e.to_string())?;
             Ok(!matches!(resumed, workflow::Resumed::NotFound))
         })
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use laravel::Application;
+    use laravel::config::database::ConnectionConfig;
+    use laravel::queue::Queueable;
+    use laravel::testing::RunsWorkflows;
+    use laravel::workflow::{Run, Status, workflow};
+
+    use super::*;
+
+    mod schema {
+        laravel::workflow::tables!();
+    }
+
+    static GATEWAY_UP: AtomicBool = AtomicBool::new(false);
+
+    #[derive(Queueable)]
+    struct Charge;
+
+    #[workflow(name = "charge")]
+    impl Charge {
+        async fn handle(self, run: &Run) -> laravel::Result<()> {
+            run.step("charge card", async {
+                if GATEWAY_UP.load(Ordering::SeqCst) {
+                    Ok(())
+                } else {
+                    Err(laravel::Error::msg("gateway offline"))
+                }
+            })
+            .tries(1)
+            .await
+        }
+    }
+
+    /// The stand-in advance job is handled by the framework: retry + requeue finishes the run
+    /// with no `workflow:recover`.
+    #[tokio::test]
+    async fn requeue_advances_a_retried_run_through_the_framework() -> laravel::Result<()> {
+        let app = Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("WORKFLOW_STORE", "database")
+            .with_env("QUEUE_CONNECTION", "sync")
+            .with_config(|config, _| {
+                config.database.default = "primary".into();
+                config
+                    .database
+                    .connections
+                    .insert("primary".into(), ConnectionConfig::new("sqlite::memory:"));
+            })
+            .create();
+        app.scope(async || db::default_connection()?.transaction(schema::migrate).await)
+            .await?;
+
+        let failed = app.workflow(Charge).await;
+        GATEWAY_UP.store(true, Ordering::SeqCst);
+        app.scope(async || {
+            let id = failed.id();
+            assert_eq!(workflow::find(id).await?.unwrap().status(), Status::Failed);
+            let id = id.to_string();
+            assert!(DbSource.retry(&id).await.map_err(laravel::Error::msg)?);
+            assert!(DbSource.requeue(&id).await.map_err(laravel::Error::msg)?);
+            let run = workflow::find(failed.id()).await?.unwrap();
+            assert_eq!(run.status(), Status::Completed, "{:?}", run.error());
+            // An unknown run queues nothing.
+            assert!(
+                !DbSource
+                    .requeue(&RunId::generate().to_string())
+                    .await
+                    .map_err(laravel::Error::msg)?
+            );
+            Ok(())
+        })
+        .await
     }
 }

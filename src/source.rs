@@ -297,8 +297,8 @@ pub trait Source: Send + Sync + 'static {
         })
     }
 
-    /// Queue the job that advances a run now. `Ok(false)`: this source cannot (the run's queue
-    /// is not a database queue), so `workflow:recover` has to pick it up.
+    /// Queue the job that advances a run now. `Ok(false)`: this source cannot, so
+    /// `workflow:recover` has to pick it up.
     fn requeue(&self, _id: &str) -> BoxFuture<'_, SourceResult<bool>> {
         Box::pin(async { Ok(false) })
     }

@@ -8,7 +8,7 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-HOST = "http://127.0.0.1:8123"
+HOST = os.environ.get("LENS_HOST", "http://127.0.0.1:8123")
 BASE = HOST + "/workflows"
 APP = "./target/debug/workflow-lens-example-app"
 OUT = "../../docs/screenshots"

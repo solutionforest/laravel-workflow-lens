@@ -45,7 +45,7 @@ If your app renames the waits table, set `Config.waits_table`.
 
 ## Failures and recovery
 - **Failures** (`/workflows/failures`) groups failed runs by workflow, failed step and exact error text (newest 10,000). An error that contains an ID forms its own group. **Retry group** retries up to 200 of its runs.
-- **Recover overdue** queues an advance job for each overdue run (database queues; up to 50 per click). Clicking twice queues duplicate jobs; the run's lease lets only one advance it at a time.
+- **Recover overdue** queues an advance job for each overdue run (any queue driver; up to 50 per click). Clicking twice queues duplicate jobs; the run's lease lets only one advance it at a time.
 - **Lease lost** marks a running run whose worker lease has expired.
 - **Recovery log**: each retry, cancel, resume and recover is kept with the client IP, and a retry keeps what the deleted step had said. Resume values are not stored. Behind a proxy, configure trusted proxies or the IP is the proxy's.
 - **Heartbeat**: report successful recover runs and the banner says when the last one was; older than 15 minutes raises a notice.
@@ -90,7 +90,7 @@ Rules are evaluated top to bottom and the first match wins. If any `allow` rule 
 Actions are disabled while **read-only** is on, which is the default; turn it off in Settings. Every action is also checked against the IP rules and needs the `HX-Request` header.
 
 - **Cancel** and **Resume** call the framework's public `workflow::cancel` and `workflow::resume`.
-- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted), then queues the advance job at once. For a `database` queue the dashboard writes the job row itself in `laravel-rust` 0.1.4's payload format (`laravel.workflow.advance.v1`), because the dispatch is private; **check this when you upgrade the framework**. For other queue drivers the run waits for `workflow:recover`, so keep it scheduled.
+- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted), then queues the advance job at once on the run's own connection and queue, so `workflow:recover` isn't needed. The framework's advance job type is private, so the dashboard dispatches a stand-in with the same job name (`laravel.workflow.advance.v1`) and data through the public `laravel::queue::dispatch`. The worker runs the framework's own handler, on any queue driver. A test covers this. **Check it when you upgrade `laravel-rust`.** On the `sync` connection the run advances inside the request.
 - Bulk actions cover cancel and retry, up to 200 runs per request.
 
 ## Screenshots
