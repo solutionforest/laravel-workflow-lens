@@ -21,10 +21,31 @@ workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", featu
 
 ## Screens
 - **Dashboard**: counts per status over the latest 1000 runs, plus overdue runs (wake time passed over a minute ago). Refreshes every 3 seconds.
-- **Runs**: newest first, filter by status and workflow name.
+- **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
+- **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
 - **Run detail**: the timeline of steps, sleeps and waits with tries, output and errors.
 - **Actions** (Phase 2, off while read-only): **Retry** a failed run, **Cancel** an unfinished run, **Resume** a waiting token with a JSON value, plus bulk retry/cancel from the Runs list. Each asks for confirmation.
 - **Settings**: turn the dashboard on or off, read-only flag, and IP allow/deny rules. Saved to `storage/app/workflow-lens.json`, no restart needed.
+
+## Retained run history
+
+The Workflows and Runs pages can read live data immediately. To keep terminal run summaries after Laravel prunes the original rows, add an application migration after `laravel::workflow::tables!()`:
+
+```rust
+use laravel::db::AnyConnection;
+
+pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+    workflow_lens::history::migrate(connection).await
+}
+```
+
+This uses Laravel's database workflow store on the default database connection and backfills terminal runs still present in the store. Run the migration before deploying the history listeners. Register them before other workflow event listeners in the application builder shared by the web app, worker, and CLI:
+
+```rust
+.with_events(|events, _| workflow_lens::history::listen(events))
+```
+
+`workflow_lens_history` retains one terminal summary per run, including timestamps, step count, available error text, and searchable attributes. An archived run has a read-only summary. The full timeline and payloads are available while Laravel retains the original run. Laravel's `workflow:prune` leaves the summary table intact, so apply your own retention policy to that table as needed.
 
 ## Access rules
 Rules are evaluated top to bottom and the first match wins. If any `allow` rule exists, an IP that matches nothing is blocked. The default allows only localhost. The settings page refuses a change that would block the requester's own IP. Turning the dashboard off keeps the settings page reachable so you can turn it back on.

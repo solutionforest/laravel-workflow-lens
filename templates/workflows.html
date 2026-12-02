@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block body %}
+<h1>Workflows</h1>
+<p class="sub">Browse run history and outcomes by workflow.</p>
+<div class="panel">
+{% if workflows %}
+<table><thead><tr><th>Workflow</th><th>Total runs</th><th>Success rate</th><th>Average duration</th><th>p95 duration</th><th>Most recent failure (UTC)</th></tr></thead><tbody>
+{% for w in workflows %}
+<tr>
+<td><a class="table-link" href="{{ base }}/runs?workflow={{ w.workflow|urlencode }}"><b>{{ w.workflow }}</b></a></td>
+<td>{{ w.total }}</td>
+<td>{% if w.success_rate is not none %}{{ w.success_rate|round(1) }}%{% else %}—{% endif %}</td>
+<td>{% if w.average_ms is not none %}{{ (w.average_ms / 1000)|round(3) }} s{% else %}—{% endif %}</td>
+<td>{% if w.p95_ms is not none %}{{ (w.p95_ms / 1000)|round(3) }} s{% else %}—{% endif %}</td>
+<td class="muted">{% if w.latest_failure %}{{ w.latest_failure[:19]|replace("T", " ") }}{% else %}—{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table>
+{% else %}<div class="empty">No workflows have run yet.</div>{% endif %}
+</div>
+<p class="muted">Success rate is the share of finished runs that completed. Durations measure elapsed time from start to finish.</p>
+{% endblock %}

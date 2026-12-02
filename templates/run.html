@@ -10,6 +10,10 @@
 <div class="panel facts"><div><span>Run ID</span><span class="mono" style="color:inherit">{{ run.id }}</span></div>
 <div><span>Started (UTC)</span>{{ run.created_at[:19]|replace("T", " ") }}</div>
 {% if run.finished_at %}<div><span>Finished</span>{{ run.finished_at[:19]|replace("T", " ") }}</div>{% elif run.wake_at %}<div><span>Wakes</span>{{ run.wake_at[:19]|replace("T", " ") }}</div>{% else %}<div><span>Finished</span>Not yet</div>{% endif %}</div>
+{% if archived_steps is defined and archived_steps is not none %}
+<h2>Archived summary</h2><div class="panel facts"><div><span>Recorded steps</span>{{ archived_steps }}</div></div>
+<p class="muted">Laravel pruned the original run. The summary remains available.</p>
+{% else %}
 {% if read_only %}<p class="muted">Read-only mode: actions are disabled. Change it in Settings.</p>
 {% else %}{% for token in run.waiting_for %}<h2>Waiting for input</h2><form class="panel" style="padding:14px 16px" hx-post="{{ base }}/runs/{{ run.id }}/resume" hx-target="body" hx-confirm="Resume the wait?">
 <input type="hidden" name="token" value="{{ token }}"><p style="margin-top:0">This run is paused until <code>{{ token }}</code> gets a value.</p>
@@ -18,4 +22,5 @@
 {% for s in steps %}<div class="step s-{{ s.status }}"><span class="dot"></span><div class="body"><b>{{ s.name }}</b> <span class="muted">· {{ s.kind }}{% if s.tries %} · {{ s.tries }} {{ "try" if s.tries == 1 else "tries" }}{% endif %}</span>
 {% if s.error %}<div class="errtext">{{ s.error }}</div>{% elif s.output and s.output != "null" %}<pre>{{ s.output }}</pre>{% endif %}</div><span class="pill s-{{ s.status }}"><span class="dot"></span>{{ s.status }}</span></div>
 {% else %}<div class="empty">No steps recorded yet.</div>{% endfor %}</div>
+{% endif %}
 {% endblock %}

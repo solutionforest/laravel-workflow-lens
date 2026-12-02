@@ -68,12 +68,14 @@ async fn start() -> laravel::Result<&'static str> {
         decline: false,
     }
     .start()
+    .attribute("channel", "storefront")
     .await?;
     FulfilOrder {
         order_id: 2,
         decline: true,
     }
     .start()
+    .attribute("channel", "partner")
     .await?;
     ApproveExpense { expense_id: 7 }.start().await?;
     ApproveExpense { expense_id: 8 }.start().await?;
@@ -83,6 +85,7 @@ async fn start() -> laravel::Result<&'static str> {
 
 fn main() -> ExitCode {
     Application::configure()
+        .with_events(|events, _| workflow_lens::history::listen(events))
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_routing(|routing, _| {
             // `routes`, not `web`: the dashboard guards its own writes, so no session or CSRF

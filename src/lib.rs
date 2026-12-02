@@ -1,5 +1,7 @@
 //! Waterline-style dashboard for Laravel Rust durable workflows.
 #[cfg(feature = "laravel")]
+pub mod history;
+#[cfg(feature = "laravel")]
 pub mod laravel;
 pub mod panel;
 pub mod rules;

@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
+use jiff::civil::Date;
 use minijinja::{Environment, context};
 
 use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
-use crate::source::{RunQuery, RunRow, STATUSES, Source};
+use crate::source::{HistoryQuery, RunQuery, RunRow, STATUSES, Source};
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
@@ -78,6 +79,10 @@ impl Panel {
             ),
             ("stats.html", include_str!("../templates/stats.html")),
             ("rows.html", include_str!("../templates/rows.html")),
+            (
+                "workflows.html",
+                include_str!("../templates/workflows.html"),
+            ),
             ("runs.html", include_str!("../templates/runs.html")),
             ("run.html", include_str!("../templates/run.html")),
             ("settings.html", include_str!("../templates/settings.html")),
@@ -119,6 +124,7 @@ impl Panel {
         match (req.method.as_str(), segments.as_slice()) {
             ("GET" | "HEAD", []) => self.dashboard(&settings).await,
             ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial().await,
+            ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
             ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
             ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
@@ -188,7 +194,9 @@ impl Panel {
         req.query = req
             .form
             .iter()
-            .filter(|(k, _)| ["status", "workflow"].contains(&k.as_str()))
+            .filter(|(k, _)| {
+                ["status", "workflow", "from", "through", "search", "page"].contains(&k.as_str())
+            })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         self.runs(&req, false, note, settings).await
@@ -207,20 +215,65 @@ impl Panel {
             .filter(|s| STATUSES.contains(&s.as_str()))
             .cloned();
         let workflow = req.query.get("workflow").filter(|s| !s.is_empty()).cloned();
-        let query = RunQuery {
-            status: status.clone(),
-            workflow: workflow.clone(),
-            limit: PAGE,
+        let parameter = |key| req.query.get(key).map_or("", String::as_str);
+        let date = |key| {
+            let value = parameter(key);
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                value.parse::<Date>().map(Some)
+            }
         };
-        match self.source.runs(query).await {
-            Ok(runs) => {
+        let (Ok(from), Ok(through)) = (date("from"), date("through")) else {
+            return Resp::text(400, "Dates must use YYYY-MM-DD.");
+        };
+        if from
+            .zip(through)
+            .is_some_and(|(from, through)| from > through)
+        {
+            return Resp::text(400, "The start date must be on or before the end date.");
+        }
+        let number = parameter("page")
+            .parse::<usize>()
+            .unwrap_or(1)
+            .clamp(1, (isize::MAX as usize) / PAGE);
+        let search = parameter("search").trim();
+        let query = HistoryQuery {
+            runs: RunQuery {
+                status: status.clone(),
+                workflow: workflow.clone(),
+                limit: PAGE + 1,
+            },
+            from,
+            through,
+            search: search.to_owned(),
+            offset: (number - 1) * PAGE,
+        };
+        match self.source.history(query).await {
+            Ok(mut runs) => {
+                let next = runs.len() > PAGE;
+                runs.truncate(PAGE);
                 let ctx = context! {
                     base => self.base(), page => "runs", runs, statuses => STATUSES,
                     status => status.unwrap_or_default(), workflow => workflow.unwrap_or_default(),
-                    note, read_only => settings.read_only,
+                    from => from.map(|d| d.to_string()).unwrap_or_default(),
+                    through => through.map(|d| d.to_string()).unwrap_or_default(),
+                    search, number, next, note, read_only => settings.read_only,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    async fn workflows(&self) -> Resp {
+        match self.source.workflows().await {
+            Ok(workflows) => self.render(
+                "workflows.html",
+                context! {
+                    base => self.base(), page => "workflows", workflows,
+                },
+            ),
             Err(e) => Resp::text(500, &e),
         }
     }
@@ -235,7 +288,14 @@ impl Panel {
                 "run.html",
                 context! { base => self.base(), page => "runs", run, steps, note, read_only => settings.read_only },
             ),
-            Ok(None) => Resp::text(404, "Not Found"),
+            Ok(None) => match self.source.archived_run(id).await {
+                Ok(Some(row)) => self.render("run.html", context! {
+                    base => self.base(), page => "runs", run => row.run,
+                    archived_steps => row.archived_steps, note, read_only => true,
+                }),
+                Ok(None) => Resp::text(404, "Not Found"),
+                Err(e) => Resp::text(500, &e),
+            },
             Err(e) => Resp::text(500, &e),
         }
     }

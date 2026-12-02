@@ -1,6 +1,8 @@
 //! What the dashboard reads. The Laravel adapter implements [`Source`] over the workflow `Store`.
 
+use jiff::{Timestamp, civil::Date};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -49,9 +51,147 @@ pub struct RunQuery {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct HistoryQuery {
+    pub runs: RunQuery,
+    pub from: Option<Date>,
+    pub through: Option<Date>,
+    pub search: String,
+    pub offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryRow {
+    #[serde(flatten)]
+    pub run: RunRow,
+    /// Available for runs whose original record has been pruned.
+    pub archived_steps: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkflowSummary {
+    pub workflow: String,
+    pub total: usize,
+    pub success_rate: Option<f64>,
+    pub average_ms: Option<f64>,
+    pub p95_ms: Option<i64>,
+    pub latest_failure: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct WorkflowStats {
+    total: usize,
+    ended: usize,
+    completed: usize,
+    durations: Vec<i64>,
+    latest_failure: Option<Timestamp>,
+}
+
+impl WorkflowStats {
+    pub(crate) fn add(&mut self, status: &str, created: Timestamp, finished: Option<Timestamp>) {
+        self.total += 1;
+        if matches!(status, "completed" | "failed" | "cancelled") {
+            self.ended += 1;
+            self.completed += usize::from(status == "completed");
+        }
+        if let Some(finished) = finished {
+            self.durations
+                .push((finished - created).as_millis().max(0) as i64);
+            if status == "failed" {
+                self.latest_failure = self.latest_failure.max(Some(finished));
+            }
+        }
+    }
+
+    pub(crate) fn summarize(mut self, workflow: String) -> WorkflowSummary {
+        self.durations.sort_unstable();
+        let size = self.durations.len();
+        WorkflowSummary {
+            workflow,
+            total: self.total,
+            success_rate: (self.ended > 0)
+                .then(|| self.completed as f64 * 100.0 / self.ended as f64),
+            average_ms: (size > 0)
+                .then(|| self.durations.iter().map(|&ms| ms as f64).sum::<f64>() / size as f64),
+            p95_ms: (size > 0).then(|| self.durations[size - size / 20 - 1]),
+            latest_failure: self.latest_failure.map(|date| date.to_string()),
+        }
+    }
+}
+
 pub trait Source: Send + Sync + 'static {
     /// Newest first.
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
+    /// Newest first. Sources with persistent history should override this to filter and page in storage.
+    fn history(&self, query: HistoryQuery) -> BoxFuture<'_, SourceResult<Vec<HistoryRow>>> {
+        Box::pin(async move {
+            let limit = query.runs.limit;
+            let filtered =
+                query.from.is_some() || query.through.is_some() || !query.search.is_empty();
+            let runs = self
+                .runs(RunQuery {
+                    limit: if filtered {
+                        usize::MAX
+                    } else {
+                        query.offset.saturating_add(limit)
+                    },
+                    ..query.runs
+                })
+                .await?;
+            Ok(runs
+                .into_iter()
+                .filter(|run| {
+                    let date = run
+                        .created_at
+                        .get(..10)
+                        .and_then(|date| date.parse::<Date>().ok());
+                    query
+                        .from
+                        .is_none_or(|from| date.is_some_and(|date| date >= from))
+                        && query
+                            .through
+                            .is_none_or(|through| date.is_some_and(|date| date <= through))
+                        && run.id.contains(&query.search)
+                })
+                .skip(query.offset)
+                .take(limit)
+                .map(|run| HistoryRow {
+                    run,
+                    archived_steps: None,
+                })
+                .collect())
+        })
+    }
+
+    fn workflows(&self) -> BoxFuture<'_, SourceResult<Vec<WorkflowSummary>>> {
+        Box::pin(async move {
+            let mut stats = BTreeMap::<String, WorkflowStats>::new();
+            for run in self
+                .runs(RunQuery {
+                    limit: usize::MAX,
+                    ..RunQuery::default()
+                })
+                .await?
+            {
+                if let Ok(created) = run.created_at.parse() {
+                    stats.entry(run.workflow).or_default().add(
+                        &run.status,
+                        created,
+                        run.finished_at.and_then(|date| date.parse().ok()),
+                    );
+                }
+            }
+            Ok(stats
+                .into_iter()
+                .map(|(name, stats)| stats.summarize(name))
+                .collect())
+        })
+    }
+
+    fn archived_run(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<HistoryRow>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>>;
     /// Runs that should have woken or whose lease expired.
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
