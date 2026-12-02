@@ -377,7 +377,15 @@ impl Panel {
             Ok(found) => found,
             Err(e) => return Resp::text(500, &e),
         };
-        let groups = failures::group(found.failures);
+        let mut groups = failures::group(found.failures);
+        let ids = groups
+            .iter()
+            .flat_map(|g| g.runs.iter().map(|f| f.run.id.clone()))
+            .collect();
+        match self.source.versions(ids).await {
+            Ok(versions) => failures::tally_versions(&mut groups, &versions),
+            Err(e) => return Resp::text(500, &e),
+        }
         let selected = req
             .query
             .get("group")
@@ -875,6 +883,10 @@ impl Panel {
                 };
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
                 let trace = trace::link(&settings.trace_url, &run, Timestamp::now());
+                let version = match self.source.versions(vec![run.id.clone()]).await {
+                    Ok(mut versions) => versions.remove(&run.id),
+                    Err(e) => return Resp::text(500, &e),
+                };
                 let lost_query = if run.status == "running" {
                     vec![run.id.clone()]
                 } else {
@@ -889,7 +901,7 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, trace, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, trace, version, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
@@ -900,6 +912,7 @@ impl Panel {
                         base => self.base(), page => "runs", run => row.run,
                         archived_steps => row.archived_steps, note, read_only => true, lost => false,
                         payload => (),
+                        version => self.source.versions(vec![id.to_owned()]).await.unwrap_or_default().remove(id),
                         trace => trace::link(&settings.trace_url, &row.run, Timestamp::now()),
                     },
                 ),

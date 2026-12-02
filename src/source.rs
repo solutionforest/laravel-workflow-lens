@@ -431,6 +431,11 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// The code version that finished each of `ids`, for those where it was recorded.
+    fn versions(&self, _ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+
     /// A run's stored payloads, unmasked: the panel masks them. `None` when there is no such run.
     fn payload(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<crate::payload::Payload>>> {
         Box::pin(async { Ok(None) })

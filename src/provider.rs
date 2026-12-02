@@ -41,6 +41,7 @@ pub struct WorkflowLens {
     schedule_alerts: bool,
     gate: Option<GateHandle>,
     ignore_ip_rules: bool,
+    version: Option<String>,
 }
 
 #[derive(Clone)]
@@ -62,6 +63,7 @@ impl Default for WorkflowLens {
             schedule_alerts: true,
             gate: None,
             ignore_ip_rules: false,
+            version: None,
         }
     }
 }
@@ -135,6 +137,14 @@ impl WorkflowLens {
         self
     }
 
+    /// Name the code you deploy, such as a git commit. Failures then show which versions they
+    /// happened on. Without this, the `APP_VERSION` environment variable is used when set.
+    #[must_use]
+    pub fn version(mut self, name: impl Into<String>) -> Self {
+        self.version = Some(name.into());
+        self
+    }
+
     /// The mount config: the path and settings file from this provider, and the table names from
     /// the app's workflow store, so a renamed table needs no extra setting.
     fn config(&self, app: &Registrar) -> Config {
@@ -160,6 +170,13 @@ impl ServiceProvider for WorkflowLens {
         app.migrations()
             .add(laravel::db::migrations!("database/migrations"));
 
+        if let Some(version) = self
+            .version
+            .clone()
+            .or_else(|| std::env::var("APP_VERSION").ok())
+        {
+            history::version(version);
+        }
         history::listen(app.events());
 
         // Ticks run inside each `queue:work`, so a worker that stops stops reporting.

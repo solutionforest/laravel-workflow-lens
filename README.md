@@ -131,6 +131,16 @@ https://jaeger.example.com/search?service=my-app&tags=%7B%22workflow.run%22%3A%2
 
 Placeholders: `{run_id}`, `{workflow}`, and `{from_ms}` / `{to_ms}` (a minute either side of the run, in Unix milliseconds). The link searches by tag because each advance of a run is its own trace.
 
+## Versions
+
+Name the code you deploy and every run records which version finished or failed it:
+
+```rust
+providers.add(WorkflowLens::new().version(env!("GIT_SHA"))); // or set APP_VERSION
+```
+
+**Failures** then shows how many runs of each group failed on which version, so a bad deploy stands out. The name comes from the process that ran the last step, so queue workers must get it. It is stored with run history (run `migrate` after upgrading); runs finished before that have no version.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

@@ -7,6 +7,7 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 ## [Unreleased]
 
 ### Added
+- Version tracking: `WorkflowLens::version(..)` (or `APP_VERSION`) records which code finished each run; shown on the run page and per failure group. Run `migrate` for the new history column.
 - **Open trace** link on a run, from a URL template in Settings (`{run_id}`, `{workflow}`, `{from_ms}`, `{to_ms}`). `Settings` gains `trace_url`.
 - Search terms in the Runs search box (`status:`, `workflow:` with `*`, `after:`, `before:`, `id:`, and `name:value` attributes) and shared saved views. `HistoryQuery` gains `attributes` and `Settings` gains `views`.
 - Payload view on the run page: input, logged context, output and step results, masked and operator-only. Off until you turn on **Show payloads** in Settings. Hidden context is never read. `Settings` gains `show_payloads` and `mask` (breaking for struct literals without `..Default::default()`).

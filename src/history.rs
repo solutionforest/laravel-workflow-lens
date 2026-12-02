@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::RwLock;
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use laravel::config::{self, workflow::StoreConfig};
@@ -15,6 +16,67 @@ use crate::source::{HistoryQuery, HistoryRow, WORKFLOW_SAMPLE, WorkflowStats, Wo
 
 const TABLE: &str = "workflow_lens_history";
 const TERMINAL: [&str; 3] = ["completed", "failed", "cancelled"];
+/// The code version of this process, recorded on the runs it finishes.
+static VERSION: RwLock<Option<String>> = RwLock::new(None);
+
+/// Name the code this process runs, such as a git commit: `version(env!("GIT_SHA"))`. Runs that
+/// finish or fail here are recorded with it, so a bad deploy stands out under Failures. Call it
+/// in the builder your queue workers share; [`WorkflowLens::version`](crate::WorkflowLens::version)
+/// does. An empty name records nothing.
+pub fn version(name: impl Into<String>) {
+    let name: String = name.into().trim().chars().take(64).collect();
+    *VERSION
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = (!name.is_empty()).then_some(name);
+}
+
+fn current_version() -> Option<String> {
+    VERSION
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Add the version column to a history table made before versions were recorded.
+///
+/// # Errors
+///
+/// Fails if the schema can't be read or changed.
+pub async fn add_version_column(connection: &AnyConnection) -> laravel::Result<()> {
+    if connection.schema().has_table(TABLE).await?
+        && !connection.schema().has_column(TABLE, "version").await?
+    {
+        connection
+            .schema()
+            .alter(TABLE, |table| {
+                table.string("version").length(64).nullable();
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+/// The recorded version of each of `ids` that has one.
+pub(crate) async fn versions(ids: &[String]) -> laravel::Result<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    let connection = db::default_connection()?;
+    if ids.is_empty()
+        || !installed().await?
+        || !connection.schema().has_column(TABLE, "version").await?
+    {
+        return Ok(found);
+    }
+    // In chunks, to stay under the database's bound-parameter limit.
+    for chunk in ids.chunks(500) {
+        let rows: Vec<(String, String)> = db::table(TABLE)
+            .select(["id", "version"])
+            .filter(col("id").is_in(chunk.to_vec()) & !col("version").is_null())
+            .get()
+            .await?;
+        found.extend(rows);
+    }
+    Ok(found)
+}
 
 /// Create the history table and capture terminal runs still present in the workflow store.
 /// Call from an application migration after creating Laravel's workflow tables.
@@ -42,6 +104,7 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
             })
             .await?;
     }
+    add_version_column(connection).await?;
 
     // Backfill the runs the store already finished. Nothing to backfill with another store, or
     // when this migration runs before the app's own workflow tables exist.
@@ -68,7 +131,8 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
             return Ok(());
         }
         for id in &ids {
-            capture(connection, id.parse()?).await?;
+            // Which code finished an older run is not known, so no version is claimed for it.
+            capture(connection, id.parse()?, None).await?;
         }
         last_id = ids.into_iter().last();
     }
@@ -82,10 +146,14 @@ pub fn listen(events: &mut Dispatcher) {
 }
 
 async fn record(id: RunId) -> laravel::Result<()> {
-    capture(&db::default_connection()?, id).await
+    capture(&db::default_connection()?, id, current_version()).await
 }
 
-async fn capture(connection: &AnyConnection, id: RunId) -> laravel::Result<()> {
+async fn capture(
+    connection: &AnyConnection,
+    id: RunId,
+    version: Option<String>,
+) -> laravel::Result<()> {
     let Some(run) = workflow::find(id).await? else {
         return Ok(());
     };
@@ -115,6 +183,11 @@ async fn capture(connection: &AnyConnection, id: RunId) -> laravel::Result<()> {
         step_count: crate::timeline::to_i64(run.steps().len()),
         attributes: attributes,
     };
+    let mut values = values;
+    // Until the app migrates, an older table keeps working without the version.
+    if connection.schema().has_column(TABLE, "version").await? {
+        values = values.set("version", version);
+    }
     let id = id.to_string();
     let insert = values.clone().set("id", id.clone());
     let history = connection.table(TABLE);
@@ -345,6 +418,32 @@ mod tests {
         }
     }
 
+    async fn assert_versions(completed: &str, failed: &str) -> laravel::Result<()> {
+        let ids = vec![
+            completed.to_owned(),
+            failed.to_owned(),
+            "missing".to_owned(),
+        ];
+        let found = versions(&ids).await?;
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found[completed], "v1");
+        assert_eq!(found[failed], "v2");
+        // A table from before the column keeps working, then gains it.
+        let connection = db::default_connection()?;
+        connection
+            .schema()
+            .alter(TABLE, |table| {
+                table.drop_column("version");
+            })
+            .await?;
+        assert!(versions(&ids).await?.is_empty());
+        capture(&connection, failed.parse()?, Some("v3".into())).await?;
+        add_version_column(&connection).await?;
+        add_version_column(&connection).await?;
+        assert!(versions(&ids).await?.is_empty());
+        Ok(())
+    }
+
     /// `page` skips that many of the two `order` runs, which exist live or archived.
     async fn assert_advanced(page: usize) -> laravel::Result<()> {
         let ask = |workflow: &str, key: &str, value: &str| {
@@ -381,8 +480,10 @@ mod tests {
         })
         .await?;
 
+        version("v1");
         let completed = app.workflow(Order { fail: false }).await;
         app.travel(1.hours());
+        version("v2");
         let failed = app.workflow(Order { fail: true }).await;
         let cancelled = app.workflow(Reminder).await;
 
@@ -392,6 +493,8 @@ mod tests {
 
             // Exact attributes and wildcards, on live rows.
             assert_advanced(0).await?;
+
+            assert_versions(&completed.id().to_string(), &failed.id().to_string()).await?;
 
             // Prefer the live record while the original run exists.
             let mut active = query(0, "partner_100%");

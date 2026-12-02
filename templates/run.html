@@ -17,6 +17,7 @@
 <div><span class="k">Started (UTC)</span>{{ run.created_at[:19]|replace("T", " ") }}</div>
 {% if run.finished_at %}<div><span class="k">Finished (UTC)</span>{{ run.finished_at[:19]|replace("T", " ") }}</div>{% elif run.wake_at %}<div><span class="k">Wakes (UTC)</span>{{ run.wake_at[:19]|replace("T", " ") }}</div>{% else %}<div><span class="k">Finished</span><span class="muted">Not yet</span></div>{% endif %}
 {% if timeline is defined and timeline.path %}<div><span class="k">Expected path</span>{{ timeline.path.done }} of {{ timeline.path.total }} done</div>{% endif %}
+{% if version %}<div><span class="k">Ended on version</span><span class="mono">{{ version }}</span></div>{% endif %}
 {% if archived %}<div><span class="k">Recorded steps</span>{{ archived_steps }}</div>{% endif %}</div>
 </section>
 {% if log %}<section class="section"><h2>Recovery log <span class="count">{{ log|length }}</span></h2><div class="panel"><table><thead><tr><th>When (UTC)</th><th>Action</th><th>Who</th><th>From IP</th><th>Detail</th></tr></thead><tbody>

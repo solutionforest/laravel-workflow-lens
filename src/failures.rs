@@ -21,6 +21,8 @@ pub struct Group {
     pub first: Option<String>,
     /// When the latest run in the group failed (RFC 3339, UTC).
     pub latest: Option<String>,
+    /// Which code versions the runs failed on, most common first; empty when not recorded.
+    pub versions: String,
     /// The group's runs, newest first.
     #[serde(skip)]
     pub runs: Vec<Failure>,
@@ -53,6 +55,7 @@ pub fn group(failures: Vec<Failure>) -> Vec<Group> {
                 count: 0,
                 first: at.clone(),
                 latest: at.clone(),
+                versions: String::new(),
                 runs: Vec::new(),
             });
             groups.len() - 1
@@ -109,6 +112,25 @@ fn shape(error: &str) -> String {
     out
 }
 
+/// Fill each group's `versions` from the recorded version of each run, such as `a1b2 ×3, 9f0e ×1`.
+pub fn tally_versions(groups: &mut [Group], versions: &std::collections::BTreeMap<String, String>) {
+    for group in groups {
+        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+        for failure in &group.runs {
+            if let Some(version) = versions.get(&failure.run.id) {
+                *counts.entry(version).or_default() += 1;
+            }
+        }
+        let mut counts: Vec<(&str, usize)> = counts.into_iter().collect();
+        counts.sort_by(|a, b| (b.1, a.0).cmp(&(a.1, b.0)));
+        group.versions = counts
+            .iter()
+            .map(|(version, count)| format!("{version} ×{count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+}
+
 /// FNV-1a: stable across builds, unlike the standard hasher.
 fn key(workflow: &str, step: Option<&str>, error: &str) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -138,6 +160,24 @@ mod tests {
             step: Some(step.into()),
             error: Some(error.into()),
         }
+    }
+
+    #[test]
+    fn versions_are_tallied_most_common_first_and_unknown_runs_are_skipped() {
+        let mut groups = group(
+            ["a", "b", "c", "d"]
+                .iter()
+                .map(|id| failure(id, "order", "charge", "declined", 1))
+                .collect(),
+        );
+        let versions = [("a", "v2"), ("b", "v1"), ("c", "v2")]
+            .into_iter()
+            .map(|(id, v)| (id.to_owned(), v.to_owned()))
+            .collect();
+        tally_versions(&mut groups, &versions);
+        assert_eq!(groups[0].versions, "v2 ×2, v1 ×1");
+        tally_versions(&mut groups, &std::collections::BTreeMap::new());
+        assert_eq!(groups[0].versions, "");
     }
 
     #[test]

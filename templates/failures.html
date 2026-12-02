@@ -4,10 +4,10 @@
 <section class="section">
 {% if note %}<div class="notice">{{ note }}</div>{% endif %}
 {% if capped %}<div class="notice">Groups cover the {{ sample }} newest failed runs.</div>{% endif %}
-<div class="panel">{% if groups %}<table><thead><tr><th>Workflow / Step</th><th>Error</th><th>Runs</th><th>First (UTC)</th><th>Latest (UTC)</th></tr></thead><tbody>
+<div class="panel">{% if groups %}<table><thead><tr><th>Workflow / Step</th><th>Error</th><th>Runs</th><th>First (UTC)</th><th>Latest (UTC)</th><th>Versions</th></tr></thead><tbody>
 {% for g in groups %}<tr><td><a class="table-link" href="{{ base }}/failures?group={{ g.key }}"><b>{{ g.workflow }}</b><span class="id">{{ g.step or "no failed step" }}</span></a></td>
 <td class="errtext">{{ g.error }}</td><td class="num">{{ g.count }}</td>
-<td class="when">{{ g.first[:19]|replace("T", " ") if g.first else "" }}</td><td class="when">{{ g.latest[:19]|replace("T", " ") if g.latest else "" }}</td></tr>{% endfor %}
+<td class="when">{{ g.first[:19]|replace("T", " ") if g.first else "" }}</td><td class="when">{{ g.latest[:19]|replace("T", " ") if g.latest else "" }}</td><td class="mono">{{ g.versions|replace(" ×", " ×") or "—" }}</td></tr>{% endfor %}
 </tbody></table>{% else %}<div class="empty">No failed runs.</div>{% endif %}</div></section>
 {% if selected %}<section class="section" id="group"><div class="row spread section-head"><h2>{{ selected.workflow }} · {{ selected.step or "no failed step" }} <span class="count">{{ selected.count }}</span></h2>
 {% if can_act %}<button class="primary" hx-post="{{ base }}/failures/{{ selected.key }}/retry" hx-target="body" hx-confirm="Retry {{ [selected.count, limit]|min }} runs from their failed step?">Retry group</button>{% else %}<span class="muted">Read-only</span>{% endif %}</div>

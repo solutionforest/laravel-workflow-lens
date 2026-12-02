@@ -677,6 +677,10 @@ impl Source for DbSource {
         })
     }
 
+    fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async move { history::versions(&ids).await.map_err(|e| e.to_string()) })
+    }
+
     fn payload(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<Payload>>> {
         let id = id.to_owned();
         Box::pin(async move { stored_payload(&id).await.map_err(|e| e.to_string()) })

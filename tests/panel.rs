@@ -1182,3 +1182,54 @@ async fn a_trace_link_appears_once_a_safe_template_is_saved() {
     locked.handle(save("https://t.example/{run_id}")).await;
     assert!(locked.handle(run()).await.body.contains("Open trace"));
 }
+
+/// Runs that ended on known versions.
+struct Versioned;
+
+impl Source for Versioned {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move { base().run(&id).await })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async move { Ok(ids.into_iter().map(|id| (id, "a1b2<c>".into())).collect()) })
+    }
+}
+
+#[tokio::test]
+async fn failures_and_run_pages_show_the_version_escaped() {
+    let p = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Versioned),
+        Box::new(MemorySettings::default()),
+    );
+    let failures = p.handle(get("/failures", "127.0.0.1")).await.body;
+    assert!(failures.contains("a1b2&lt;c&gt;\u{a0}×1"), "{failures}");
+    let run = p.handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await.body;
+    assert!(
+        run.contains("Ended on version") && run.contains("a1b2&lt;c&gt;"),
+        "{run}"
+    );
+    let plain = panel()
+        .handle(get("/runs/bbbbbbbb-2", "127.0.0.1"))
+        .await
+        .body;
+    assert!(!plain.contains("Ended on version"));
+}
