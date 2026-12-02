@@ -101,7 +101,7 @@ pub use delivery::{check, check_with, tick};
 mod delivery {
     use std::collections::BTreeMap;
 
-    use jiff::{SignedDuration, Timestamp};
+    use jiff::Timestamp;
     use laravel::db::{self, col};
     use laravel::http::client;
     use laravel::mail::{self, Mailable, Message};
@@ -151,17 +151,30 @@ mod delivery {
             return Ok(Vec::new());
         }
         let now = Timestamp::now();
-        let snapshot = current_snapshot(now).await?;
+        let snapshot = current_snapshot().await?;
         let cooldowns = load_cooldowns().await?;
         let alerts = evaluate(&snapshot, settings, &cooldowns, now);
+        let mut failures = Vec::new();
         for alert in &alerts {
-            send(alert, settings).await?;
-            record_sent(alert, now).await?;
+            // Every channel is tried, so a broken Slack webhook doesn't silence email. The
+            // cooldown starts once any channel delivered; if none did, the next tick retries.
+            let (delivered, errors) = send(alert, settings).await;
+            if delivered {
+                record_sent(alert, now).await?;
+            }
+            failures.extend(errors.into_iter().map(|e| format!("{}: {e}", alert.key)));
         }
-        Ok(alerts)
+        if failures.is_empty() {
+            Ok(alerts)
+        } else {
+            Err(laravel::Error::msg(format!(
+                "workflow-lens alerts not delivered: {}",
+                failures.join("; ")
+            )))
+        }
     }
 
-    async fn current_snapshot(now: Timestamp) -> laravel::Result<Snapshot> {
+    async fn current_snapshot() -> laravel::Result<Snapshot> {
         let runs_table = crate::laravel::runs_table();
         let series = metrics::load(runs_table, None, 1).await?;
         let finished_runs: u64 = series.points.iter().map(|p| p.total).sum();
@@ -172,8 +185,6 @@ mod delivery {
             .await
             .map_err(laravel::Error::msg)?
             .and_then(|t| t.parse::<Timestamp>().ok());
-        // Keep `now` referenced cleanly if future windowing is added.
-        let _ = now - SignedDuration::from_hours(1);
         Ok(Snapshot {
             finished_runs,
             failed_runs,
@@ -218,14 +229,24 @@ mod delivery {
         Ok(())
     }
 
-    async fn send(alert: &Alert, settings: &AlertSettings) -> laravel::Result<()> {
+    /// Whether any channel delivered, and what went wrong on the others.
+    async fn send(alert: &Alert, settings: &AlertSettings) -> (bool, Vec<String>) {
+        let (mut delivered, mut errors) = (false, Vec::new());
         let webhook = settings.slack_webhook.trim();
         if !webhook.is_empty() {
             let text = format!("[Workflow Lens] {}\n{}", alert.title, alert.body);
-            client::post(webhook)
+            let posted = client::post(webhook)
                 .json(json!({ "text": text }))
                 .send()
-                .await?;
+                .await;
+            // The URL holds the webhook's secret, so errors name only the status.
+            match posted {
+                Ok(response) if response.successful() => delivered = true,
+                Ok(response) => {
+                    errors.push(format!("Slack webhook answered {}", response.status()))
+                }
+                Err(_) => errors.push("Slack webhook could not be reached".to_owned()),
+            }
         }
         for recipient in settings
             .mail_to
@@ -233,14 +254,18 @@ mod delivery {
             .map(str::trim)
             .filter(|r| !r.is_empty())
         {
-            mail::to(recipient)
+            let mailed = mail::to(recipient)
                 .send(AlertMail {
                     subject: format!("[Workflow Lens] {}", alert.title),
                     body: alert.body.clone(),
                 })
-                .await?;
+                .await;
+            match mailed {
+                Ok(_) => delivered = true,
+                Err(e) => errors.push(format!("mail to {recipient} failed: {e}")),
+            }
         }
-        Ok(())
+        (delivered, errors)
     }
 }
 
@@ -352,6 +377,71 @@ mod tests {
             assert!(again.is_empty());
             assert_eq!(http.recorded().len(), 1);
             assert_eq!(mail.sent::<delivery::AlertMail>().len(), 2);
+            Ok(())
+        })
+        .await
+    }
+
+    /// A failing Slack webhook neither blocks email nor counts as delivered, and its URL (which
+    /// holds the secret) stays out of the error.
+    #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
+    #[tokio::test]
+    async fn a_failing_channel_does_not_silence_the_others() -> laravel::Result<()> {
+        use laravel::db;
+        use laravel::http::client;
+        use laravel::queue::Queueable;
+        use laravel::testing::RunsWorkflows;
+        use laravel::workflow::{Run, workflow};
+
+        #[derive(Queueable)]
+        struct Breaks;
+
+        #[workflow(name = "alerts.breaks")]
+        impl Breaks {
+            async fn handle(self, run: &Run) -> laravel::Result<()> {
+                run.step("boom", async { Err::<(), _>(laravel::Error::msg("down")) })
+                    .tries(1)
+                    .await
+            }
+        }
+
+        let (builder, _guard) = crate::test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || {
+            crate::test_db::fresh().await?;
+            crate::metrics::migrate(&db::default_connection()?).await
+        })
+        .await?;
+        let _ = app.workflow(Breaks).await;
+
+        app.scope(async || {
+            let webhook = "https://hooks.slack.test/services/SECRET";
+            let http = client::fake().with("hooks.slack.test/*", client::response().status(500));
+            let mail = laravel::mail::fake();
+            let mut settings = AlertSettings {
+                enabled: true,
+                slack_webhook: webhook.into(),
+                mail_to: "ops@example.com".into(),
+                failure_rate_percent: 50,
+                min_runs: 1,
+                ..AlertSettings::default()
+            };
+            let error = check_with(&settings).await.unwrap_err().to_string();
+            assert!(error.contains("answered 500"), "{error}");
+            assert!(!error.contains("SECRET"), "{error}");
+            assert_eq!(http.recorded().len(), 1);
+            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 1);
+
+            // Email got through, so the cooldown holds even though Slack failed.
+            assert!(check_with(&settings).await?.is_empty());
+
+            // With Slack as the only channel and failing, nothing is delivered and nothing is
+            // recorded, so the next check tries again.
+            db::table("workflow_lens_alerts").delete().await?;
+            settings.mail_to.clear();
+            assert!(check_with(&settings).await.is_err());
+            assert!(check_with(&settings).await.is_err());
+            assert_eq!(http.recorded().len(), 3);
             Ok(())
         })
         .await

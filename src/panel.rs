@@ -875,6 +875,20 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
     Ok(rules)
 }
 
+/// A plain `name@host.tld` address: no spaces, display names or header-breaking characters.
+fn valid_email(address: &str) -> bool {
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    let forbidden = |c: char| c.is_whitespace() || c.is_control() || "@<>,;\"()[]\\".contains(c);
+    !local.is_empty()
+        && !local.chars().any(forbidden)
+        && !domain.chars().any(forbidden)
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
 fn parse_alerts(
     form: &BTreeMap<String, String>,
     current: &AlertSettings,
@@ -891,16 +905,26 @@ fn parse_alerts(
         .get("slack_webhook")
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
+    // HTTPS only: the server posts to this URL, so plain HTTP would leak alert text in transit
+    // and make the dashboard an easy way to reach internal HTTP services.
     if !slack_webhook.is_empty()
-        && !slack_webhook.starts_with("https://")
-        && !slack_webhook.starts_with("http://")
+        && (!slack_webhook.starts_with("https://")
+            || slack_webhook.chars().any(char::is_whitespace))
     {
-        return Err("Slack webhook must start with https:// or http://.".into());
+        return Err("Slack webhook must be an https:// URL.".into());
     }
     let mail_to = form
         .get("mail_to")
         .map(|s| s.trim().to_owned())
         .unwrap_or_default();
+    if let Some(bad) = mail_to
+        .split(',')
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .find(|r| !valid_email(r))
+    {
+        return Err(format!("`{bad}` is not an email address."));
+    }
     let parse_u32 = |key: &str, default: u32, max: u32| -> Result<u32, String> {
         match form.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
             Some(v) => v

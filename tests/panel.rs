@@ -804,3 +804,30 @@ async fn alert_settings_save_and_validate_webhook_url() {
     assert_eq!(s.alerts.cooldown_minutes, 45);
     assert_eq!(s.alerts.mail_to, "ops@example.com");
 }
+
+#[tokio::test]
+async fn alert_settings_refuse_plain_http_webhooks_and_bad_recipients() {
+    let p = panel();
+    for (field, value, said) in [
+        ("slack_webhook", "http://10.0.0.5/internal", "https://"),
+        ("slack_webhook", "https://hooks.example/a b", "https://"),
+        (
+            "mail_to",
+            "ops@example.com, not-an-address",
+            "not-an-address",
+        ),
+        (
+            "mail_to",
+            "ops@example.com\r\nBcc: x@evil.test",
+            "not an email",
+        ),
+    ] {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        req.form.insert("alerts_enabled".into(), "1".into());
+        req.form.insert(field.into(), value.into());
+        let r = p.handle(req).await;
+        assert!(!r.body.contains("Saved."), "{field}={value:?} was saved");
+        assert!(r.body.contains(said), "{field}={value:?}: {}", r.body);
+    }
+    assert!(!p.settings().alerts.enabled);
+}
