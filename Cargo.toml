@@ -5,11 +5,29 @@ edition = "2024"
 # laravel-rust 0.1.4 needs 1.99; CI builds with exactly this toolchain too.
 rust-version = "1.99"
 description = "Waterline-style dashboard for Laravel Rust durable workflows"
+license = "MIT"
 repository = "https://github.com/solutionforest/workflow-lens"
+homepage = "https://solutionforest.github.io/workflow-lens/"
+documentation = "https://docs.rs/workflow-lens"
 readme = "README.md"
 keywords = ["laravel", "workflow", "dashboard", "observability", "durable"]
 categories = ["web-programming", "development-tools::debugging"]
-publish = false
+# Only what the crate compiles and its notices: no screenshots, site, examples or font sources
+# (the fonts ship base64-encoded inside assets/fonts.css, with their OFL licences beside it).
+include = [
+    "/src/**",
+    "/templates/**",
+    "/assets/fonts.css",
+    "/assets/lens.css",
+    "/assets/fonts/OFL-*.txt",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
+
+# docs.rs builds alone, so it needs a driver; any one documents the same API.
+[package.metadata.docs.rs]
+features = ["sqlite"]
 
 [features]
 default = ["laravel"]
