@@ -4,7 +4,7 @@ A self-contained, security-hardened live demo app for **Workflow Lens** + **Lara
 
 Visitors land on `/` to trigger real durable workflows with one click (multi-step onboarding, human approval waits, flaky payment failures, 2-day sleeps, and full showcase seeding), watch live server & run stats update every 2 seconds, and jump straight into `/workflows` to explore every screen of Workflow Lens.
 
-The **Follow a workflow** panel previews four scenarios. Starting an individual scenario follows that exact run’s live state and links to the full timeline. The Three.js scene renders the same stages as the text view. The text view is available on devices without WebGL, and the scene respects reduced-motion preferences.
+The **Follow a workflow** panel draws each demo workflow as a **3D flowchart** (Three.js): rounded blocks for steps, waits and sleeps, a diamond for the payment decision, and labelled arrows, including the dashed *retry* loop. The nodes mirror the step names in `src/workflows.rs`. Walk through it with **Back / Next / Play**, with a plain-language explanation of each node. Starting a scenario makes the chart follow that real run: `/api/runs/{id}` returns the run's entries through the framework's typed `StepInfo` accessors, and the node the run is on lights up, with a moving dot on the arrow it arrived by. Without WebGL the same step list and explanations remain, and the animation stops under reduced-motion preferences.
 
 ## Run locally (SQLite)
 

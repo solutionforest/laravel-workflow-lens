@@ -151,11 +151,25 @@ async fn api_run(request: Request) -> laravel::Result<Response> {
         return Ok(json_response(StatusCode::NOT_FOUND, json!({})));
     };
     let last = info.steps().last();
+    // Every entry the run has reached, in order, so the flowchart can light up the exact node.
+    let entries: Vec<Value> = info
+        .steps()
+        .iter()
+        .map(|step| {
+            json!({
+                "name": step.name(),
+                "kind": step.kind().as_str(),
+                "status": step.status().as_str(),
+                "tries": step.tries(),
+            })
+        })
+        .collect();
     Ok(json_response(
         StatusCode::OK,
         json!({
             "status": info.status().to_string(),
-            "kind": last.map(|step| step.kind().as_str())
+            "kind": last.map(|step| step.kind().as_str()),
+            "entries": entries,
         }),
     ))
 }
@@ -569,10 +583,14 @@ mod tests {
         let data = approval.json();
         let run_id = data["run_id"].as_str().expect("trigger returned a run ID");
         let run_url = format!("/api/runs/{run_id}");
-        app.get(&run_url)
-            .await
-            .assert_ok()
-            .assert_json(json!({ "status": "waiting", "kind": "wait" }));
+        app.get(&run_url).await.assert_ok().assert_json(json!({
+            "status": "waiting",
+            "kind": "wait",
+            "entries": [
+                { "name": "validate receipt", "kind": "step", "status": "completed" },
+                { "kind": "wait", "status": "pending" },
+            ],
+        }));
 
         let approved = app
             .post("/demo/approve")
