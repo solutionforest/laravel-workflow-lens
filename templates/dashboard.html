@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block body %}
+{% if paused %}<div class="notice">Dashboard is paused. Re-enable it in Settings.</div>{% endif %}
+<div hx-get="{{ base }}/partials/stats" hx-trigger="every 3s" hx-swap="innerHTML">{% include "stats.html" %}</div>
+{% endblock %}

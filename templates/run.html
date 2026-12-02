@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<p><a href="{{ base }}/runs">&larr; Runs</a></p>
+<h2>{{ run.workflow }} <span class="badge s-{{ run.status }}">{{ run.status }}</span></h2>
+<p>{{ run.id }}<br>Created {{ run.created_at }}{% if run.finished_at %} · finished {{ run.finished_at }}{% endif %}{% if run.wake_at %} · wakes {{ run.wake_at }}{% endif %}</p>
+{% if run.error %}<div class="notice err">{{ run.error }}</div>{% endif %}
+<h3>Timeline</h3>
+<table><tr><th>Kind</th><th>Name</th><th>Status</th><th>Tries</th><th>Output / error</th></tr>
+{% for s in steps %}<tr><td>{{ s.kind }}</td><td>{{ s.name }}</td><td class="s-{{ s.status }}">{{ s.status }}</td><td>{{ s.tries }}</td><td>{{ s.error or s.output or "" }}</td></tr>
+{% else %}<tr><td colspan="5">No steps recorded.</td></tr>{% endfor %}</table>
+{% endblock %}

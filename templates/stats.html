@@ -1,0 +1,3 @@
+<div class="cards">{% for s in stats %}<div class="card"><span class="s-{{ s.name }}">{{ s.name }}</span><b>{{ s.count }}</b></div>{% endfor %}</div>
+<p><small>Counts cover the latest {{ sample }} runs.</small></p>
+{% if overdue %}<h3>Overdue / stuck ({{ overdue|length }})</h3>{% set runs = overdue %}{% include "rows.html" %}{% endif %}

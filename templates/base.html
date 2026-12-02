@@ -1,4 +1,23 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Workflow Horizon</title>
-<script src="/static/htmx.min.js"></script>
-<style>body{font-family:system-ui;margin:2rem}table{border-collapse:collapse}td,th{padding:.3rem .8rem;border-bottom:1px solid #ddd}.failed{color:#c00}.completed{color:#080}</style>
-</head><body><h1>Workflow Horizon <small>(spike)</small></h1>{% block body %}{% endblock %}</body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow Horizon</title>
+<script src="{{ base }}/assets/htmx.js" defer></script>
+<style>
+:root{font-family:system-ui,sans-serif;color:#1f2937}body{margin:0;background:#f3f4f6}
+header{background:#111827;color:#fff;padding:.7rem 1.5rem;display:flex;gap:1.5rem;align-items:center}
+header a{color:#d1d5db;text-decoration:none}header a:hover,header a.on{color:#fff}header b{margin-right:1rem}
+main{max-width:1100px;margin:1.5rem auto;padding:0 1rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.8rem;margin-bottom:1.5rem}
+.card{background:#fff;border-radius:8px;padding:1rem;box-shadow:0 1px 2px #0001}.card b{display:block;font-size:1.6rem}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 2px #0001}
+th,td{text-align:left;padding:.55rem .8rem;border-bottom:1px solid #e5e7eb;font-size:.9rem}th{background:#f9fafb}
+.s-completed{color:#047857}.s-failed{color:#b91c1c}.s-cancelled{color:#6b7280}.s-waiting{color:#b45309}.s-running{color:#1d4ed8}
+.badge{padding:.1rem .5rem;border-radius:99px;background:#e5e7eb;font-size:.8rem}
+pre{background:#fff;padding:.8rem;border-radius:8px;overflow:auto;max-height:240px}
+.notice{background:#fef3c7;padding:.6rem 1rem;border-radius:8px;margin-bottom:1rem}.err{background:#fee2e2}
+textarea{width:100%;font-family:monospace}label{display:block;margin:.6rem 0}
+</style></head><body>
+<header><b>Workflow Horizon</b>
+<a href="{{ base }}/" {% if page=="dashboard" %}class="on"{% endif %}>Dashboard</a>
+<a href="{{ base }}/runs" {% if page=="runs" %}class="on"{% endif %}>Runs</a>
+<a href="{{ base }}/settings" {% if page=="settings" %}class="on"{% endif %}>Settings</a></header>
+<main>{% block body %}{% endblock %}</main></body></html>

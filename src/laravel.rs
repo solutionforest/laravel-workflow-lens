@@ -1,0 +1,274 @@
+//! Laravel Rust adapter: mounts the dashboard on the app's router and reads runs through the
+//! configured workflow `Store`, so any store works (database, memory, custom).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use jiff::{SignedDuration, Timestamp};
+use laravel::db::{self, col};
+use laravel::prelude::*;
+use laravel::view::Html;
+use laravel::workflow::{self, RunId};
+
+use crate::panel::{Panel, Req};
+use crate::settings::FileSettings;
+use crate::source::{BoxFuture, RunQuery, RunRow, Source, SourceResult, StepRow};
+
+/// How the app mounts the dashboard.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// URL prefix, `/workflows` by default.
+    pub prefix: String,
+    /// Where the settings panel saves changes.
+    pub settings_path: PathBuf,
+    /// The workflow runs table, `workflow_runs` unless the app's workflow config renames it.
+    pub runs_table: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            prefix: "/workflows".into(),
+            settings_path: "storage/app/workflow-horizon.json".into(),
+            runs_table: "workflow_runs".into(),
+        }
+    }
+}
+
+static PANEL: OnceLock<Panel> = OnceLock::new();
+
+/// Register the dashboard. Call it from the app's routes, e.g. `workflow_horizon::mount(route, Config::default())`.
+///
+/// # Panics
+///
+/// Panics if called twice: one app mounts one dashboard.
+pub fn mount(route: &mut Router, config: Config) {
+    let panel = Panel::new(
+        &config.prefix,
+        &config.runs_table,
+        Arc::new(DbSource),
+        Box::new(FileSettings(config.settings_path)),
+    );
+    assert!(
+        PANEL.set(panel).is_ok(),
+        "workflow_horizon::mount was called twice"
+    );
+    route.prefix(&config.prefix).group(|route| {
+        route.get("/", show);
+        route.get("/{*path}", show);
+        route.post("/{*path}", save);
+    });
+}
+
+#[laravel::input]
+struct SettingsForm {
+    enabled: Option<String>,
+    read_only: Option<String>,
+    rules: Option<String>,
+}
+
+async fn show(request: Request) -> laravel::Result<Response> {
+    respond(&request, BTreeMap::new()).await
+}
+
+async fn save(mut request: Request) -> laravel::Result<Response> {
+    let form = {
+        request.load_input().await?;
+        request.parse::<SettingsForm>()?
+    };
+    let mut fields = BTreeMap::new();
+    if let Some(v) = form.enabled {
+        fields.insert("enabled".into(), v);
+    }
+    if let Some(v) = form.read_only {
+        fields.insert("read_only".into(), v);
+    }
+    fields.insert("rules".into(), form.rules.unwrap_or_default());
+    respond(&request, fields).await
+}
+
+async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::Result<Response> {
+    let panel = PANEL.get().expect("mount ran before the first request");
+    let prefix = panel.base_path();
+    let path = request.path().strip_prefix(prefix).unwrap_or("/");
+    let query = request
+        .uri()
+        .query()
+        .map(|q| {
+            q.split('&')
+                .filter_map(|p| p.split_once('='))
+                .map(|(k, v)| (decode(k), decode(v)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let resp = panel
+        .handle(Req {
+            method: request.method().to_string(),
+            path: if path.is_empty() {
+                "/".into()
+            } else {
+                path.into()
+            },
+            query,
+            form,
+            ip: request.ip(),
+            htmx: request.header("hx-request").is_some(),
+        })
+        .await;
+    let status = StatusCode::from_u16(resp.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = (status, Html::raw(resp.body)).into_response();
+    response.headers_mut().insert(
+        "content-type",
+        resp.content_type.parse().expect("static header"),
+    );
+    response
+        .headers_mut()
+        .insert("cache-control", "no-store".parse().expect("static header"));
+    Ok(response)
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.replace('+', " ").into_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(b) = u8::from_str_radix(&String::from_utf8_lossy(&bytes[i + 1..i + 3]), 16)
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads the workflow tables. The framework's `Store::list` can't be called from outside it (its
+/// `Filter` is `#[non_exhaustive]` with no constructor), so listing queries the tables directly.
+/// Run detail goes through the public `workflow::find`, which works with any store.
+pub struct DbSource;
+
+type RunTuple = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<Timestamp>,
+    Timestamp,
+    Option<Timestamp>,
+);
+const COLUMNS: [&str; 7] = [
+    "id",
+    "workflow",
+    "status",
+    "error",
+    "wake_at",
+    "created_at",
+    "finished_at",
+];
+
+fn table() -> &'static str {
+    PANEL.get().map_or("workflow_runs", |p| p.runs_table())
+}
+
+fn row((id, workflow, status, error, wake_at, created_at, finished_at): RunTuple) -> RunRow {
+    RunRow {
+        id,
+        workflow,
+        status,
+        error,
+        wake_at: wake_at.map(|t| t.to_string()),
+        created_at: created_at.to_string(),
+        finished_at: finished_at.map(|t| t.to_string()),
+    }
+}
+
+fn text(value: &serde_json::Value, key: &str) -> Option<String> {
+    match value.get(key)? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+impl Source for DbSource {
+    fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move {
+            let mut runs = db::table(table()).select(COLUMNS);
+            if let Some(status) = query.status {
+                runs = runs.filter(col("status").eq(status));
+            }
+            if let Some(workflow) = query.workflow {
+                runs = runs.filter(col("workflow").eq(workflow));
+            }
+            let rows: Vec<RunTuple> = runs
+                .order_by(col("id").desc())
+                .limit(query.limit as u64)
+                .get()
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(rows.into_iter().map(row).collect())
+        })
+    }
+
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<crate::source::RunDetail>>> {
+        let id = id.parse::<RunId>();
+        Box::pin(async move {
+            let Ok(id) = id else { return Ok(None) };
+            let Some(info) = workflow::find(id).await.map_err(|e| e.to_string())? else {
+                return Ok(None);
+            };
+            let json = serde_json::to_value(&info).map_err(|e| e.to_string())?;
+            let run = RunRow {
+                id: id.to_string(),
+                workflow: text(&json, "workflow").unwrap_or_default(),
+                status: text(&json, "status").unwrap_or_default(),
+                error: text(&json, "error"),
+                wake_at: text(&json, "wake_at"),
+                created_at: text(&json, "created_at").unwrap_or_default(),
+                finished_at: text(&json, "finished_at"),
+            };
+            let steps = json["steps"]
+                .as_array()
+                .map(|steps| {
+                    steps
+                        .iter()
+                        .map(|s| StepRow {
+                            kind: text(s, "kind").unwrap_or_default(),
+                            name: text(s, "name").unwrap_or_default(),
+                            status: text(s, "status").unwrap_or_default(),
+                            tries: s["tries"].as_u64().unwrap_or(0) as u32,
+                            output: text(s, "output"),
+                            error: text(s, "error"),
+                            wake_at: text(s, "wake_at"),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(Some((run, steps)))
+        })
+    }
+
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move {
+            // Waiting runs whose wake time passed more than a minute ago: the queue should have woken them.
+            let cutoff = Timestamp::now() - SignedDuration::from_secs(60);
+            let rows: Vec<RunTuple> = db::table(table())
+                .select(COLUMNS)
+                .filter(
+                    col("status").is_in(["pending", "running", "waiting"])
+                        & col("wake_at").le(cutoff),
+                )
+                .order_by(col("wake_at"))
+                .limit(50)
+                .get()
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(rows.into_iter().map(row).collect())
+        })
+    }
+}

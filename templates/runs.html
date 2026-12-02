@@ -1,3 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<div hx-get="/runs/rows" hx-trigger="every 3s" hx-swap="innerHTML">{% include "rows.html" %}</div>
+<form method="get" action="{{ base }}/runs" style="margin-bottom:1rem">
+<select name="status"><option value="">any status</option>{% for s in statuses %}<option {% if s==status %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+<input name="workflow" value="{{ workflow }}" placeholder="workflow name"><button>Filter</button></form>
+<div hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&workflow={{ workflow|urlencode }}" hx-trigger="every 3s" hx-swap="innerHTML">{% include "rows.html" %}</div>
 {% endblock %}
