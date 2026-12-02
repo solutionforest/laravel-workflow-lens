@@ -12,6 +12,21 @@ use laravel_workflow_lens::WorkflowLens;
 struct FulfilOrder {
     order_id: i64,
     decline: bool,
+    /// Made-up data, to show what the dashboard masks.
+    customer: Customer,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Customer {
+    email: String,
+    card_number: String,
+}
+
+fn customer() -> Customer {
+    Customer {
+        email: "ada@example.com".into(),
+        card_number: "4242 4242 4242 4242".into(),
+    }
 }
 
 #[workflow(name = "order.fulfil")]
@@ -101,6 +116,7 @@ async fn start() -> laravel::Result<&'static str> {
     FulfilOrder {
         order_id: 1,
         decline: false,
+        customer: customer(),
     }
     .start()
     .attribute("channel", "storefront")
@@ -108,6 +124,7 @@ async fn start() -> laravel::Result<&'static str> {
     FulfilOrder {
         order_id: 2,
         decline: true,
+        customer: customer(),
     }
     .start()
     .attribute("channel", "partner")

@@ -85,6 +85,7 @@ pub mod laravel;
 pub mod metrics;
 pub mod panel;
 pub mod paused;
+pub mod payload;
 #[cfg(feature = "laravel")]
 pub mod provider;
 pub mod queues;

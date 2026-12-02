@@ -417,6 +417,11 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// A run's stored payloads, unmasked: the panel masks them. `None` when there is no such run.
+    fn payload(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<crate::payload::Payload>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// What is known about each queue the workflows or workers use.
     fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<crate::queues::QueueFacts>>> {
         Box::pin(async { Ok(Vec::new()) })

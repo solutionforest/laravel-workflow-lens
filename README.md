@@ -105,6 +105,12 @@ providers.add(WorkflowLens::new().authorize(|request| {
 
 **Queues** (`/workflows/queues`) answers why a run is not moving. For every queue it shows ready, delayed, running and failed jobs, and how many workers are alive. A queue with no worker for 60 seconds, or with a ready job older than 60 seconds, is flagged, and the overdue banner says which. Workers report from inside `queue:work` every 15 seconds; a worker blocked by synchronous code can look stopped. Counts come from Laravel Rust's queue manager, so some drivers show "—".
 
+## Payloads
+
+Turn on **Show payloads** in Settings to see a run's input, logged context, output and step results. It is off by default, and with an authorization gate only operators see it. Values under keys such as `password`, `token`, `secret`, `api_key`, `authorization`, `cookie`, `card*` and `cvv` are always masked; add your own patterns under **Also mask**. Context your app marked hidden is never read.
+
+Masking works on key names and step names. A secret stored under an ordinary name, or quoted inside an error message, is shown. Check your data before turning this on.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

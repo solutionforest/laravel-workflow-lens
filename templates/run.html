@@ -40,5 +40,11 @@
 </section>
 {% endif %}
 </div>
+{# Outside #run, so a live refresh doesn't close what you opened. #}
+{% if payload %}<section class="section"><h2>Payloads</h2>
+{% if payload.purged %}<div class="notice">This run deleted its data when it finished.</div>{% endif %}
+{% for b in payload.blocks %}<details class="panel payload"{% if b.title == "Input" %} open{% endif %}><summary>{{ b.title }}</summary><pre>{{ b.json }}</pre></details>
+{% else %}{% if not payload.purged %}<div class="panel empty">Nothing stored.</div>{% endif %}{% endfor %}
+<p class="muted">Values under secret-looking keys are masked. Error messages are shown as recorded.</p></section>{% endif %}
 <script>window.lensIdle=function(){return !Array.prototype.some.call(document.querySelectorAll('.resume input[name=value]'),function(i){return i.value||i===document.activeElement})}</script>
 {% endblock %}

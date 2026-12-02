@@ -1,5 +1,6 @@
 //! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
+use laravel_workflow_lens::payload::Payload;
 use laravel_workflow_lens::queues::QueueFacts;
 use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
 use laravel_workflow_lens::*;
@@ -828,6 +829,7 @@ async fn read_only_settings_store_refuses_all_mutations() {
         prometheus: true,
         alerts: AlertSettings::default(),
         rules: Vec::new(),
+        ..Settings::default()
     };
     let p = Panel::new(
         "/workflows",
@@ -996,4 +998,88 @@ async fn the_queues_page_and_the_overdue_banner_say_why_runs_are_stuck() {
     // No queue facts: the general advice stays.
     let general = stuck(true).handle(get("/", "127.0.0.1")).await.body;
     assert!(general.contains("Check that a queue worker is running"));
+}
+
+/// A run with a secret in its input and in a step result.
+struct Secretive;
+
+impl Source for Secretive {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move {
+            Ok(base().run(&id).await?.map(|(run, mut steps)| {
+                steps[0].error = None;
+                steps[0].output = Some(r#"{"token":"hunter3"}"#.into());
+                (run, steps)
+            }))
+        })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn payload(&self, _: &str) -> BoxFuture<'_, SourceResult<Option<Payload>>> {
+        Box::pin(async {
+            Ok(Some(Payload {
+                input: Some(
+                    r#"{"email":"a@b.c","password":"hunter2","phone":"555-0100","x":"<script>"}"#
+                        .into(),
+                ),
+                ..Payload::default()
+            }))
+        })
+    }
+}
+
+fn secretive(show_payloads: bool) -> Panel {
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            show_payloads,
+            mask: vec!["Phone".into()],
+            ..Settings::default()
+        })
+        .unwrap();
+    Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Secretive),
+        Box::new(store),
+    )
+}
+
+#[tokio::test]
+async fn payloads_are_opt_in_masked_escaped_and_for_operators_only() {
+    let path = "/runs/bbbbbbbb-2";
+    let off = secretive(false).handle(get(path, "127.0.0.1")).await.body;
+    assert!(
+        !off.contains("Payloads") && !off.contains("a@b.c") && !off.contains("hunter"),
+        "{off}"
+    );
+
+    let on = secretive(true).handle(get(path, "127.0.0.1")).await.body;
+    assert!(on.contains("Payloads") && on.contains("a@b.c"), "{on}");
+    for secret in ["hunter2", "hunter3", "555-0100", "<script>\""] {
+        assert!(!on.contains(secret), "{secret}");
+    }
+
+    let mut viewer = get(path, "127.0.0.1");
+    viewer.actor = Actor::viewer("v@example.com");
+    let seen = secretive(true).handle(viewer).await.body;
+    assert!(
+        !seen.contains("a@b.c") && !seen.contains("Payloads"),
+        "{seen}"
+    );
 }

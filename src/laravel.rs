@@ -17,6 +17,7 @@ use crate::history;
 use crate::metrics;
 use crate::panel::{Panel, Req};
 use crate::paused;
+use crate::payload::Payload;
 use crate::queues::{QueueFacts, Sizes};
 use crate::rules::{Actor, Settings};
 use crate::settings::{FileSettings, SettingsStore};
@@ -145,6 +146,8 @@ struct PostForm {
     heartbeat_max_age_minutes: Option<String>,
     cooldown_minutes: Option<String>,
     rules: Option<String>,
+    show_payloads: Option<String>,
+    mask: Option<String>,
     token: Option<String>,
     value: Option<String>,
     action: Option<String>,
@@ -169,6 +172,8 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
         ("enabled", form.enabled),
         ("read_only", form.read_only),
         ("prometheus", form.prometheus),
+        ("show_payloads", form.show_payloads),
+        ("mask", form.mask),
         ("alerts_enabled", form.alerts_enabled),
         ("slack_webhook", form.slack_webhook),
         ("mail_to", form.mail_to),
@@ -462,6 +467,46 @@ async fn queue_facts() -> laravel::Result<Vec<QueueFacts>> {
     Ok(facts)
 }
 
+type PayloadRow = (String, String, Option<String>, String, bool);
+
+/// The run's stored JSON. Reads only the `logged` half of the context: what an app marked hidden
+/// stays in the database.
+async fn stored_payload(id: &str) -> laravel::Result<Option<Payload>> {
+    let rows: Vec<PayloadRow> = db::table(table())
+        .select(["input", "context", "output", "status", "purge_data"])
+        .filter(col("id").eq(id))
+        .limit(1)
+        .get()
+        .await?;
+    let Some((input, context, output, status, purge)) = rows.into_iter().next() else {
+        return Ok(None);
+    };
+    let logged = serde_json::from_str::<serde_json::Value>(&context)
+        .ok()
+        .and_then(|mut context| context.get_mut("logged").map(serde_json::Value::take))
+        .filter(|logged| logged.as_object().is_some_and(|map| !map.is_empty()));
+    let steps: Vec<(String, Option<String>)> = db::table(steps_table())
+        .select(["name", "output"])
+        .filter(col("run_id").eq(id) & !col("output").is_null())
+        .order_by(col("started_at"))
+        .limit(200)
+        .get()
+        .await?;
+    let purged = purge && !["pending", "running", "waiting"].contains(&status.as_str());
+    Ok(Some(Payload {
+        input: (!purged).then_some(input),
+        context: logged.map(|logged| logged.to_string()),
+        output: output.filter(|output| output != "null"),
+        steps: steps
+            .into_iter()
+            .filter_map(|(name, output)| Some((name, output?)))
+            // A step that returns nothing stores `null`.
+            .filter(|(_, output)| output != "null")
+            .collect(),
+        purged,
+    }))
+}
+
 impl Source for DbSource {
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
         Box::pin(async move {
@@ -626,6 +671,11 @@ impl Source for DbSource {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    fn payload(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<Payload>>> {
+        let id = id.to_owned();
+        Box::pin(async move { stored_payload(&id).await.map_err(|e| e.to_string()) })
     }
 
     fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<QueueFacts>>> {
@@ -867,6 +917,21 @@ mod tests {
         result.map_err(laravel::Error::msg)
     }
 
+    async fn stored_payloads(failed: &str) -> laravel::Result<()> {
+        // Stored payloads: only the logged half of the context is ever read.
+        db::table("workflow_runs")
+            .filter(col("id").eq(failed.to_owned()))
+            .update(db::values! {
+                context: r#"{"logged":{"tenant":"acme"},"hidden":{"session":"do-not-show"}}"#,
+            })
+            .await?;
+        let stored = ok(DbSource.payload(failed).await)?.expect("the run");
+        assert!(stored.input.is_some() && !stored.purged);
+        assert_eq!(stored.context.as_deref(), Some(r#"{"tenant":"acme"}"#));
+        assert!(ok(DbSource.payload("missing").await)?.is_none());
+        Ok(())
+    }
+
     /// Every query the dashboard writes itself, against whichever database is under test.
     #[tokio::test]
     async fn listing_failures_paused_overdue_lease_and_audit_queries() -> laravel::Result<()> {
@@ -953,6 +1018,8 @@ mod tests {
             assert_eq!(log.len(), 3);
             assert_eq!(log[2].actor.as_deref(), Some("ops@example.com"));
             assert_eq!(ok(DbSource.last_recover().await)?, None);
+
+            stored_payloads(&failed).await?;
 
             // Queue facts: the app's queue for unfinished runs, and a worker's heartbeat.
             let before = ok(DbSource.queues().await)?;

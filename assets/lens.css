@@ -182,3 +182,8 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 
 /* Queue health. */
 .q-healthy .dot { background: #10b981 } .q-backlog .dot { background: #f59e0b } .q-no_worker .dot { background: var(--accent) }
+
+/* Payloads. */
+.payload { margin-bottom: 8px }
+.payload summary { cursor: pointer; padding: 12px 20px; font-weight: 500 }
+.payload pre { margin: 0 20px 16px; max-height: 360px }

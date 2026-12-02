@@ -12,6 +12,7 @@ use minijinja::{Environment, context};
 use crate::failures;
 use crate::metrics;
 use crate::paused;
+use crate::payload;
 use crate::queues;
 use crate::rules::{Access, Action, Actor, AlertSettings, Role, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
@@ -218,7 +219,9 @@ impl Panel {
             ("GET" | "HEAD", ["runs"]) => self.runs(req, false, None, settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(req, true, None, settings).await,
             // `/live`: htmx refreshes a live run from the same page, taking its `#run`.
-            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => self.run(id, settings).await,
+            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => {
+                self.run(id, req.actor.role, settings).await
+            }
             ("GET" | "HEAD", ["settings"]) => self.settings_page(req, settings, None),
             ("POST", ["settings"]) => self.save_settings(req, settings),
             ("POST", ["runs", "bulk"]) => self.bulk(req, settings).await,
@@ -738,13 +741,51 @@ impl Panel {
         }
     }
 
-    async fn run(&self, id: &str, settings: &Settings) -> Resp {
-        self.run_page(id, None, settings).await
+    async fn run(&self, id: &str, role: Role, settings: &Settings) -> Resp {
+        self.run_page(id, None, role, settings).await
     }
 
-    async fn run_page(&self, id: &str, note: Option<String>, settings: &Settings) -> Resp {
+    /// `None`: this person may not see payloads.
+    async fn payload_blocks(
+        &self,
+        id: &str,
+        role: Role,
+        settings: &Settings,
+    ) -> Result<Option<minijinja::Value>, String> {
+        if !settings.show_payloads || role != Role::Operator {
+            return Ok(None);
+        }
+        let payload = self.source.payload(id).await?.unwrap_or_default();
+        Ok(Some(context! {
+            purged => payload.purged,
+            blocks => payload::blocks(&payload, &settings.mask),
+        }))
+    }
+
+    async fn run_page(
+        &self,
+        id: &str,
+        note: Option<String>,
+        role: Role,
+        settings: &Settings,
+    ) -> Resp {
+        let payload = match self.payload_blocks(id, role, settings).await {
+            Ok(payload) => payload,
+            Err(e) => return Resp::text(500, &e),
+        };
+        // A source may carry step output in the timeline: the same rule covers it.
+        let visible = payload.is_some();
         match self.source.run(id).await {
-            Ok(Some((run, steps))) => {
+            Ok(Some((run, mut steps))) => {
+                let mut patterns = payload::ALWAYS_MASKED.map(String::from).to_vec();
+                patterns.extend(settings.mask.iter().map(|p| p.to_lowercase()));
+                for step in &mut steps {
+                    step.output = step
+                        .output
+                        .take()
+                        .filter(|_| visible)
+                        .map(|text| payload::show(&text, &patterns));
+                }
                 // A completed run is its own path, so it is not compared with another.
                 let reference = if run.status == "completed" {
                     None
@@ -769,7 +810,7 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
@@ -779,6 +820,7 @@ impl Panel {
                         log => self.source.audit_log(id).await.unwrap_or_default(),
                         base => self.base(), page => "runs", run => row.run,
                         archived_steps => row.archived_steps, note, read_only => true, lost => false,
+                        payload => (),
                     },
                 ),
                 Ok(None) => Resp::text(404, "Not Found"),
@@ -851,7 +893,8 @@ impl Panel {
             Ok(_) => format!("{action}: not applicable to this run"),
             Err(e) => format!("{action}: {e}"),
         };
-        self.run_page(id, Some(note), settings).await
+        self.run_page(id, Some(note), req.actor.role, settings)
+            .await
     }
 
     async fn bulk(&self, req: &Req, settings: &Settings) -> Resp {
@@ -913,6 +956,17 @@ impl Panel {
             enabled: req.form.contains_key("enabled"),
             read_only: req.form.contains_key("read_only"),
             prometheus: req.form.contains_key("prometheus"),
+            show_payloads: req.form.contains_key("show_payloads"),
+            mask: req
+                .form
+                .get("mask")
+                .map_or_default(String::as_str)
+                .split(['\n', ','])
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .take(100)
+                .map(str::to_owned)
+                .collect(),
             alerts,
             rules,
         };

@@ -109,6 +109,10 @@ impl Default for AlertSettings {
 
 /// What the settings panel edits. Persisted by a [`crate::SettingsStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off switches of one form"
+)]
 #[serde(default)]
 pub struct Settings {
     /// Master switch. When off the dashboard answers 404; only the settings page stays reachable (to allowed IPs).
@@ -117,6 +121,10 @@ pub struct Settings {
     pub read_only: bool,
     /// Opt-in Prometheus scrape endpoint at `<prefix>/metrics` (still guarded by IP rules).
     pub prometheus: bool,
+    /// Show run inputs, context, outputs and step results to operators. Off unless turned on.
+    pub show_payloads: bool,
+    /// Extra key patterns to mask, on top of [`crate::payload::ALWAYS_MASKED`].
+    pub mask: Vec<String>,
     /// Alert channels, thresholds and cooldown.
     pub alerts: AlertSettings,
     /// Evaluated top to bottom, first match wins. No match: allowed only if there are no `Allow` rules.
@@ -129,6 +137,8 @@ impl Default for Settings {
             enabled: true,
             read_only: true,
             prometheus: false,
+            show_payloads: false,
+            mask: Vec::new(),
             alerts: AlertSettings::default(),
             rules: vec![
                 Rule {

@@ -6,6 +6,9 @@
 <div class="panel">
 <label class="setting"><input type="checkbox" name="enabled" value="1" {% if settings.enabled %}checked{% endif %}><span><b>Dashboard enabled</b><small>When off, only this page stays reachable.</small></span></label>
 <label class="setting"><input type="checkbox" name="read_only" value="1" {% if settings.read_only %}checked{% endif %}><span><b>Read-only</b><small>Hides and blocks retry, cancel and resume.</small></span></label>
+<label class="setting"><input type="checkbox" name="show_payloads" value="1" {% if settings.show_payloads %}checked{% endif %}><span><b>Show payloads</b><small>Operators see run input, context, output and step results. Passwords, tokens, keys, cookies and card fields are always masked.</small></span></label>
+<div class="setting block" style="border-bottom:1px solid var(--line)"><b>Also mask</b><small>One key pattern per line, for example <code>phone</code> or <code>*_address</code>.</small>
+<textarea name="mask" rows="3" style="margin-top:10px">{{ settings.mask|join("\n") }}</textarea></div>
 <label class="setting"><input type="checkbox" name="prometheus" value="1" {% if settings.prometheus %}checked{% endif %}><span><b>Prometheus endpoint</b><small>Expose metrics at <code>{{ base }}/metrics</code> (still protected by your IP rules below).</small></span></label>
 <div class="setting block" style="border-bottom:1px solid var(--line)">
 <label class="row" style="cursor:pointer;margin-bottom:12px"><input type="checkbox" name="alerts_enabled" value="1" {% if settings.alerts.enabled %}checked{% endif %}><b>Alert notifications</b></label>
