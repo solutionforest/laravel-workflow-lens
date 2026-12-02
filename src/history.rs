@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::RwLock;
 
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use laravel::config::{self, workflow::StoreConfig};
 use laravel::db::{self, AnyConnection, Builder, col, exists, expr};
 use laravel::event::{Dispatcher, Event};
@@ -15,6 +15,8 @@ use crate::laravel::{COLUMNS, RunTuple, row};
 use crate::source::{HistoryQuery, HistoryRow, WORKFLOW_SAMPLE, WorkflowStats, WorkflowSummary};
 
 const TABLE: &str = "workflow_lens_history";
+/// The shortest retention accepted.
+pub(crate) const MIN_RETENTION_DAYS: u32 = 7;
 const TERMINAL: [&str; 3] = ["completed", "failed", "cancelled"];
 /// The code version of this process, recorded on the runs it finishes.
 static VERSION: RwLock<Option<String>> = RwLock::new(None);
@@ -54,6 +56,52 @@ pub async fn add_version_column(connection: &AnyConnection) -> laravel::Result<(
             .await?;
     }
     Ok(())
+}
+
+fn cutoff(days: u32, now: Timestamp) -> Timestamp {
+    now - SignedDuration::from_hours(i64::from(days) * 24)
+}
+
+/// How many summaries finished more than `days` ago; `None` without a history table.
+pub(crate) async fn expired(days: u32) -> laravel::Result<Option<u64>> {
+    if !installed().await? {
+        return Ok(None);
+    }
+    let rows = db::table(TABLE).filter(col("finished_at").lt(cutoff(days, Timestamp::now())));
+    Ok(Some(if days == 0 { 0 } else { rows.count().await? }))
+}
+
+/// Delete history summaries older than the retention set in Settings. Does nothing when retention
+/// is off (the default). It deletes only this dashboard's `workflow_lens_history` rows: never the
+/// framework's workflow tables, the recovery log or the metrics.
+///
+/// [`WorkflowLens`](crate::WorkflowLens) schedules it daily; to do so yourself:
+///
+/// ```no_run
+/// laravel::Application::configure().with_schedule(|schedule, _| {
+///     schedule
+///         .call(laravel_workflow_lens::history::prune_expired)
+///         .daily();
+/// });
+/// ```
+///
+/// # Errors
+///
+/// Fails if the history table can't be changed.
+pub async fn prune_expired() -> laravel::Result<()> {
+    prune(crate::laravel::active_settings().history_retention_days).await?;
+    Ok(())
+}
+
+pub(crate) async fn prune(days: u32) -> laravel::Result<u64> {
+    // A hand-edited file must not be able to wipe recent history.
+    if days < MIN_RETENTION_DAYS || !installed().await? {
+        return Ok(0);
+    }
+    db::table(TABLE)
+        .filter(col("finished_at").lt(cutoff(days, Timestamp::now())))
+        .delete()
+        .await
 }
 
 /// The recorded version of each of `ids` that has one.
@@ -418,6 +466,41 @@ mod tests {
         }
     }
 
+    /// Runs finished in 2025 are old by any retention.
+    async fn assert_retention() -> laravel::Result<()> {
+        let total = db::table(TABLE).count().await?;
+        for refused in [0, 1, 6] {
+            assert_eq!(prune(refused).await?, 0, "{refused} days");
+        }
+        assert_eq!(expired(0).await?, Some(0));
+        assert_eq!(expired(7).await?, Some(total));
+        // Retention longer than their age keeps them, and counting deleted nothing.
+        assert_eq!(prune(36_500).await?, 0);
+        assert_eq!(db::table(TABLE).count().await?, total);
+        Ok(())
+    }
+
+    /// Old rows go; one dated now stays.
+    async fn assert_prune() -> laravel::Result<()> {
+        // The test clock is in 2025; retention compares with the real time.
+        db::table(TABLE)
+            .insert(db::values! {
+                id: "recent",
+                workflow: "order",
+                status: "completed",
+                created_at: Timestamp::now(),
+                finished_at: Timestamp::now(),
+                step_count: 0_i64,
+                attributes: "",
+            })
+            .await?;
+        let total = db::table(TABLE).count().await?;
+        assert_eq!(prune(7).await?, total - 1);
+        let left: Vec<String> = db::table(TABLE).pluck("id").await?;
+        assert_eq!(left, ["recent"]);
+        Ok(())
+    }
+
     async fn assert_versions(completed: &str, failed: &str) -> laravel::Result<()> {
         let ids = vec![
             completed.to_owned(),
@@ -495,6 +578,7 @@ mod tests {
             assert_advanced(0).await?;
 
             assert_versions(&completed.id().to_string(), &failed.id().to_string()).await?;
+            assert_retention().await?;
 
             // Prefer the live record while the original run exists.
             let mut active = query(0, "partner_100%");
@@ -546,6 +630,8 @@ mod tests {
             let order = &summaries[0];
             assert_eq!((order.total, order.success_rate), (2, Some(50.0)));
             assert_eq!(order.latest_failure, Some("2025-01-02T01:00:00Z".into()));
+            // Last, because it empties what the checks above read.
+            assert_prune().await?;
             Ok(())
         })
         .await

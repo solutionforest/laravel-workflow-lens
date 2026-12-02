@@ -154,6 +154,8 @@ pub struct Settings {
     pub mask: Vec<String>,
     /// URL template of the "Open trace" link on a run, empty for none. See [`crate::trace`].
     pub trace_url: String,
+    /// Delete archived run summaries this many days after they finished. 0 keeps them forever.
+    pub history_retention_days: u32,
     /// Saved run filters, edited from the Runs page.
     pub views: Vec<SavedView>,
     /// Alert channels, thresholds and cooldown.
@@ -171,6 +173,7 @@ impl Default for Settings {
             show_payloads: false,
             mask: Vec::new(),
             trace_url: String::new(),
+            history_retention_days: 0,
             views: Vec::new(),
             alerts: AlertSettings::default(),
             rules: vec![

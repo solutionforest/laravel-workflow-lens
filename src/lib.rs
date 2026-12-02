@@ -80,6 +80,7 @@ pub mod alerts;
 pub mod audit;
 #[cfg(feature = "laravel")]
 mod bulk;
+pub mod export;
 pub mod failures;
 pub mod flow;
 #[cfg(feature = "laravel")]

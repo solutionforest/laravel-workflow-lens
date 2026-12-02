@@ -28,7 +28,9 @@ use laravel::http::Request;
 use laravel::time::ToSpan;
 use std::sync::Arc;
 
-use crate::laravel::{Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate, use_tables};
+use crate::laravel::{
+    Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate, use_settings_path, use_tables,
+};
 use crate::{alerts, audit, history, workers};
 
 /// The Workflow Lens service provider. Every option has a default, so `WorkflowLens::new()` is a
@@ -167,6 +169,7 @@ impl ServiceProvider for WorkflowLens {
     fn register(&self, app: &mut Registrar) {
         let config = self.config(app);
         use_tables(&config);
+        use_settings_path(&config.settings_path);
 
         app.migrations()
             .add(laravel::db::migrations!("database/migrations"));
@@ -192,6 +195,8 @@ impl ServiceProvider for WorkflowLens {
                 .every_minute()
                 .on_success(audit::record_recover);
         }
+        // Does nothing until a retention is set in Settings.
+        app.schedule().call(history::prune_expired).daily();
         if self.schedule_alerts {
             app.schedule().call(alerts::tick).every_five_minutes();
         }

@@ -151,6 +151,7 @@ struct PostForm {
     heartbeat_max_age_minutes: Option<String>,
     cooldown_minutes: Option<String>,
     rules: Option<String>,
+    history_retention_days: Option<String>,
     expected: Option<String>,
     trace_url: Option<String>,
     name: Option<String>,
@@ -194,6 +195,7 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
         ("heartbeat_max_age_minutes", form.heartbeat_max_age_minutes),
         ("cooldown_minutes", form.cooldown_minutes),
         ("rules", form.rules),
+        ("history_retention_days", form.history_retention_days),
         ("expected", form.expected),
         ("trace_url", form.trace_url),
         ("name", form.name),
@@ -265,6 +267,17 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
     response
         .headers_mut()
         .insert("cache-control", "no-store".parse().expect("static header"));
+    if resp.status == 200
+        && let Some(name) = path.strip_prefix("/export/")
+        && matches!(name, "runs.csv" | "runs.json")
+    {
+        response.headers_mut().insert(
+            "content-disposition",
+            format!("attachment; filename=\"{name}\"")
+                .parse()
+                .expect("a name from a fixed list"),
+        );
+    }
     Ok(response)
 }
 
@@ -321,6 +334,11 @@ pub(crate) fn use_tables(config: &Config) {
 
 fn table() -> &'static str {
     TABLES.get().map_or("workflow_runs", |t| &t.0)
+}
+
+/// Where settings are saved, for processes that run schedules but never mount routes.
+pub(crate) fn use_settings_path(path: &std::path::Path) {
+    let _ = SETTINGS_PATH.set(path.to_path_buf());
 }
 
 pub(crate) fn runs_table() -> &'static str {
@@ -711,6 +729,10 @@ impl Source for DbSource {
     fn bulk_cancel(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let id = id.to_owned();
         Box::pin(async move { bulk::cancel(&id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn expired_history(&self, days: u32) -> BoxFuture<'_, SourceResult<Option<u64>>> {
+        Box::pin(async move { history::expired(days).await.map_err(|e| e.to_string()) })
     }
 
     fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {

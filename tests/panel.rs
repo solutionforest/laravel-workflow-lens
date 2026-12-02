@@ -1422,3 +1422,79 @@ async fn alert_channels_and_workflow_rules_are_checked_before_saving() {
     let page = p.handle(get("/settings", "127.0.0.1")).await.body;
     assert!(page.contains("type=\"password\" autocomplete=\"off\" name=\"pagerduty_key\""));
 }
+
+#[tokio::test]
+async fn export_follows_the_filter_and_is_not_for_viewers() {
+    let p = panel();
+    let mut req = get("/export/runs.csv", "127.0.0.1");
+    req.query.insert("search".into(), "status:failed".into());
+    let csv = p.handle(req).await;
+    assert_eq!(
+        (csv.status, csv.content_type),
+        (200, "text/csv; charset=utf-8")
+    );
+    assert!(
+        csv.body.contains("bbbbbbbb-2") && !csv.body.contains("aaaaaaaa-1"),
+        "{}",
+        csv.body
+    );
+    let json = p.handle(get("/export/runs.json", "127.0.0.1")).await;
+    assert_eq!(json.content_type, "application/json");
+    assert!(json.body.contains("\"truncated\":false") && json.body.contains("aaaaaaaa-1"));
+    assert_eq!(
+        p.handle(get("/export/other.xml", "127.0.0.1")).await.status,
+        404
+    );
+    assert_eq!(
+        p.handle(get("/export/runs.csv", "8.8.8.8")).await.status,
+        403
+    );
+    for path in ["/export/runs.csv", "/settings/expired"] {
+        let mut viewer = get(path, "127.0.0.1");
+        viewer.actor = Actor::viewer("v");
+        assert_eq!(p.handle(viewer).await.status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn retention_is_off_by_default_and_refuses_short_periods() {
+    let (p, _) = writable();
+    assert_eq!(p.settings().history_retention_days, 0);
+    let save = |days: &str| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        req.form
+            .insert("history_retention_days".into(), days.into());
+        req
+    };
+    for bad in ["1", "6", "3651", "-5", "x"] {
+        assert!(
+            p.handle(save(bad)).await.body.contains("7 to 3650"),
+            "{bad}"
+        );
+        assert_eq!(p.settings().history_retention_days, 0);
+    }
+    p.handle(save("30")).await;
+    assert_eq!(p.settings().history_retention_days, 30);
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert_eq!(
+        p.settings().history_retention_days,
+        30,
+        "an absent field keeps it"
+    );
+    let note = p.handle(get("/settings/expired", "127.0.0.1")).await.body;
+    assert!(note.contains("no history table"), "{note}");
+    p.handle(save("0")).await;
+    assert_eq!(p.settings().history_retention_days, 0);
+}
+
+/// Inside the settings form, an htmx element inherits `hx-target="body"` unless it says otherwise,
+/// and its answer would replace the whole page.
+#[tokio::test]
+async fn the_retention_note_loads_into_itself() {
+    let body = panel().handle(get("/settings", "127.0.0.1")).await.body;
+    assert!(
+        body.contains("/settings/expired\" hx-trigger=\"load\" hx-target=\"this\""),
+        "{body}"
+    );
+}

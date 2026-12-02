@@ -162,6 +162,12 @@ email.drip failure_rate=25
 
 The first matching line wins, over the last hour, once the workflow has finished at least the minimum number of runs; one check raises at most 20 workflow alerts. Channels: Slack webhook, email, any `https` endpoint (JSON with `source`, `key`, `title`, `body`), and PagerDuty (Events API v2 routing key). PagerDuty incidents are grouped per alert but not resolved automatically. Webhook URLs and keys are kept in the settings file, so protect it.
 
+## Export and Retention
+
+On the Runs page, **CSV** and **JSON** download the runs matching the current filter (newest 50,000; JSON says if it was cut). Exports hold run IDs, workflow, status, times, and error text, never payloads. Viewers can't export. CSV cells that a spreadsheet would run as a formula are prefixed with `'`.
+
+History is kept forever unless you set **History retention** in Settings (7 to 3650 days). A daily task then permanently deletes this dashboard's archived run summaries older than that. It never touches your workflow tables, the recovery log, or metrics. Export first if you need a copy.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

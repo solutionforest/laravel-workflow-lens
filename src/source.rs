@@ -474,6 +474,11 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// How many history summaries a retention of `days` would delete. `Ok(None)`: not known.
+    fn expired_history(&self, _days: u32) -> BoxFuture<'_, SourceResult<Option<u64>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The code version that finished each of `ids`, for those where it was recorded.
     fn versions(&self, _ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
         Box::pin(async { Ok(BTreeMap::new()) })

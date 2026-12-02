@@ -10,6 +10,7 @@ use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
 use crate::actions::{self, Done};
+use crate::export;
 use crate::failures;
 use crate::flow;
 use crate::metrics;
@@ -35,6 +36,16 @@ const BULK: usize = 200;
 const MAX_VIEWS: usize = 30;
 /// Most runs one "all matching" action touches.
 const MATCHING: usize = 10_000;
+
+struct Filter {
+    query: HistoryQuery,
+    status: Option<String>,
+    workflow: Option<String>,
+    from: Option<Date>,
+    through: Option<Date>,
+    search: String,
+    number: usize,
+}
 
 struct Matching {
     action: String,
@@ -203,8 +214,12 @@ impl Panel {
             .collect();
         let viewer = req.actor.role == Role::Viewer;
         if viewer {
-            // One check covers every write there is or will be. Settings also hold secrets.
-            if !matches!(req.method.as_str(), "GET" | "HEAD") || is_settings {
+            // One check covers every write there is or will be. Settings also hold secrets, and an
+            // export takes the data away.
+            if !matches!(req.method.as_str(), "GET" | "HEAD")
+                || req.path.starts_with("/settings")
+                || req.path.starts_with("/export/")
+            {
                 return Resp::text(403, "Forbidden: your role can only view.");
             }
             settings.read_only = true;
@@ -229,6 +244,7 @@ impl Panel {
             ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
             ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
             ("POST", ["recover"]) => self.recover(req, settings).await,
+            ("GET" | "HEAD", ["export", file]) => self.export(req, file).await,
             ("POST", ["matching"]) => self.matching_preview(req, settings, None).await,
             ("POST", ["matching", "start"]) => self.matching_start(req, settings).await,
             ("GET" | "HEAD", ["bulk", id]) => self.bulk_page(id, None, settings).await,
@@ -242,6 +258,7 @@ impl Panel {
                 self.run(id, req.actor.role, settings).await
             }
             ("GET" | "HEAD", ["settings"]) => self.settings_page(req, settings, None),
+            ("GET" | "HEAD", ["settings", "expired"]) => self.expired(settings).await,
             ("POST", ["settings"]) => self.save_settings(req, settings),
             ("POST", ["runs", "bulk"]) => self.bulk(req, settings).await,
             ("POST", ["runs", id, action]) => self.act(req, settings, id, action).await,
@@ -778,6 +795,113 @@ impl Panel {
         }
     }
 
+    /// What the Runs page's fields and search box ask for.
+    fn filter(req: &Req) -> Result<Filter, Resp> {
+        let status = req
+            .query
+            .get("status")
+            .filter(|s| STATUSES.contains(&s.as_str()))
+            .cloned();
+        let workflow = req.query.get("workflow").filter(|s| !s.is_empty()).cloned();
+        let parameter = |key| req.query.get(key).map_or("", String::as_str);
+        let date = |key| {
+            let value = parameter(key);
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                value.parse::<Date>().map(Some)
+            }
+        };
+        let (Ok(from), Ok(through)) = (date("from"), date("through")) else {
+            return Err(Resp::text(400, "Dates must use YYYY-MM-DD."));
+        };
+        if from
+            .zip(through)
+            .is_some_and(|(from, through)| from > through)
+        {
+            return Err(Resp::text(
+                400,
+                "The start date must be on or before the end date.",
+            ));
+        }
+        let number = parameter("page")
+            .parse::<usize>()
+            .unwrap_or(1)
+            .clamp(1, usize::MAX / PAGE);
+        let search = parameter("search").trim();
+        let typed = match query::parse(search) {
+            Ok(typed) => typed,
+            Err(e) => return Err(Resp::text(400, &e)),
+        };
+        // A term typed in the search box wins over the tab or field for the same thing.
+        let query = HistoryQuery {
+            runs: RunQuery {
+                status: typed.status.or_else(|| status.clone()),
+                workflow: typed.workflow.or_else(|| workflow.clone()),
+                limit: PAGE + 1,
+            },
+            from: typed.from.or(from),
+            through: typed.through.or(through),
+            search: typed.text,
+            attributes: typed.attributes,
+            offset: (number - 1) * PAGE,
+        };
+        Ok(Filter {
+            query,
+            status,
+            workflow,
+            from,
+            through,
+            search: search.to_owned(),
+            number,
+        })
+    }
+
+    /// What the saved retention is about to delete, loaded into the settings page.
+    async fn expired(&self, settings: &Settings) -> Resp {
+        let days = settings.history_retention_days;
+        if days == 0 {
+            return Resp::html(200, "Retention is off: nothing is deleted.".into());
+        }
+        match self.source.expired_history(days).await {
+            Ok(Some(count)) => Resp::html(
+                200,
+                format!(
+                    "{count} summaries are older than {days} days. The next daily run deletes them."
+                ),
+            ),
+            Ok(None) => Resp::html(200, "There is no history table yet.".into()),
+            Err(_) => Resp::html(200, "Could not count old summaries.".into()),
+        }
+    }
+
+    async fn export(&self, req: &Req, file: &str) -> Resp {
+        if !["runs.csv", "runs.json"].contains(&file) {
+            return Resp::text(404, "Not Found");
+        }
+        let mut query = match Self::filter(req) {
+            Ok(filter) => filter.query,
+            Err(resp) => return resp,
+        };
+        (query.offset, query.runs.limit) = (0, export::LIMIT + 1);
+        let mut rows = match self.source.history(query).await {
+            Ok(rows) => rows,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let truncated = rows.len() > export::LIMIT;
+        rows.truncate(export::LIMIT);
+        let (content_type, body) = if file == "runs.csv" {
+            ("text/csv; charset=utf-8", export::csv(&rows))
+        } else {
+            ("application/json", export::json(&rows, truncated))
+        };
+        Resp {
+            status: 200,
+            content_type,
+            body,
+        }
+    }
+
     async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
         let mut req = req.clone();
         req.query = req
@@ -798,52 +922,19 @@ impl Panel {
         note: Option<String>,
         settings: &Settings,
     ) -> Resp {
-        let status = req
-            .query
-            .get("status")
-            .filter(|s| STATUSES.contains(&s.as_str()))
-            .cloned();
-        let workflow = req.query.get("workflow").filter(|s| !s.is_empty()).cloned();
-        let parameter = |key| req.query.get(key).map_or("", String::as_str);
-        let date = |key| {
-            let value = parameter(key);
-            if value.is_empty() {
-                Ok(None)
-            } else {
-                value.parse::<Date>().map(Some)
-            }
+        let Filter {
+            query,
+            status,
+            workflow,
+            from,
+            through,
+            search,
+            number,
+        } = match Self::filter(req) {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
         };
-        let (Ok(from), Ok(through)) = (date("from"), date("through")) else {
-            return Resp::text(400, "Dates must use YYYY-MM-DD.");
-        };
-        if from
-            .zip(through)
-            .is_some_and(|(from, through)| from > through)
-        {
-            return Resp::text(400, "The start date must be on or before the end date.");
-        }
-        let number = parameter("page")
-            .parse::<usize>()
-            .unwrap_or(1)
-            .clamp(1, usize::MAX / PAGE);
-        let search = parameter("search").trim();
-        let typed = match query::parse(search) {
-            Ok(typed) => typed,
-            Err(e) => return Resp::text(400, &e),
-        };
-        // A term typed in the search box wins over the tab or field for the same thing.
-        let query = HistoryQuery {
-            runs: RunQuery {
-                status: typed.status.or_else(|| status.clone()),
-                workflow: typed.workflow.or_else(|| workflow.clone()),
-                limit: PAGE + 1,
-            },
-            from: typed.from.or(from),
-            through: typed.through.or(through),
-            search: typed.text,
-            attributes: typed.attributes,
-            offset: (number - 1) * PAGE,
-        };
+        let search = search.as_str();
         match self.source.history(query).await {
             Ok(mut runs) => {
                 let next = runs.len() > PAGE;
@@ -1191,7 +1282,24 @@ impl Panel {
         if let Err(e) = trace::check(&trace_url) {
             return self.settings_page(req, current, Some((&e, true)));
         }
+        let history_retention_days = match req.form.get("history_retention_days").map(|v| v.trim())
+        {
+            // Like the other later fields: not sent keeps the saved value.
+            None => current.history_retention_days,
+            Some("" | "0") => 0,
+            Some(days) => match days.parse::<u32>() {
+                Ok(days) if (7..=3650).contains(&days) => days,
+                _ => {
+                    return self.settings_page(
+                        req,
+                        current,
+                        Some(("Keep history for 7 to 3650 days, or 0 for forever.", true)),
+                    );
+                }
+            },
+        };
         let next = Settings {
+            history_retention_days,
             trace_url,
             enabled: req.form.contains_key("enabled"),
             read_only: req.form.contains_key("read_only"),
