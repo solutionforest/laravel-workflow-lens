@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
 {% set archived = archived_steps is defined and archived_steps is not none %}
-<div id="run"{% if timeline is defined and timeline.live %} hx-get="{{ base }}/runs/{{ run.id }}/live" hx-trigger="every 3s [window.lensIdle()]" hx-select="#run" hx-target="this" hx-swap="outerHTML"{% endif %}>
+<div id="run"{% if timeline is defined and timeline.live %} hx-get="{{ base }}/runs/{{ run.id }}/live" hx-trigger="every 3s [window.lensIdle()]" hx-select="#run" hx-target="this" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
 <section class="head"><p class="eyebrow"><a href="{{ base }}/runs">Runs</a> / {{ run.id[-8:] }}</p>
 <div class="row spread"><h1>{{ run.workflow }} <span class="pill s-{{ run.status }}"><span class="dot"></span>{{ run.status }}</span></h1>
 {% if not read_only %}<div class="row">

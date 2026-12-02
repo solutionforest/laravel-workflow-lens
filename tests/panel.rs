@@ -469,3 +469,111 @@ async fn failed_run_is_compared_with_the_latest_completed_run() {
     // The fake completed run has the same single step, so there are no greyed upcoming entries.
     assert!(!r.body.contains("Greyed entries"), "{}", r.body);
 }
+
+#[tokio::test]
+async fn paused_board_has_three_tabs() {
+    // The fake's runs all record one failed step, so no entry is pending.
+    let r = panel().handle(get("/paused", "127.0.0.1")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for tab in [
+        "Sleeping",
+        "Waiting for token",
+        "Backoff",
+        "No runs are sleeping.",
+    ] {
+        assert!(r.body.contains(tab), "{tab}: {}", r.body);
+    }
+    assert!(!r.body.contains("role=\"alert\""));
+}
+
+/// One run waiting on a token, and one overdue run.
+struct Stuck;
+
+impl Source for Stuck {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        let waiting = q.status.as_deref() != Some("pending");
+        Box::pin(async move {
+            Ok(if waiting {
+                vec![row("stuck-run-1", "approval", "waiting")]
+            } else {
+                vec![]
+            })
+        })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let run = row(id, "approval", "waiting");
+        let step = StepRow {
+            kind: "wait".into(),
+            name: "approve.1".into(),
+            status: "pending".into(),
+            tries: 0,
+            output: None,
+            error: None,
+            wake_at: None,
+            started_at: Some("2026-12-02T03:00:00Z".into()),
+            finished_at: None,
+            timed_out: false,
+        };
+        Box::pin(async move { Ok(Some((run, vec![step]))) })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![row("late-run-1", "drip", "waiting")]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+fn stuck(read_only: bool) -> Panel {
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            read_only,
+            ..Settings::default()
+        })
+        .unwrap();
+    Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Stuck),
+        Box::new(store),
+    )
+}
+
+#[tokio::test]
+async fn overdue_runs_raise_the_red_banner_on_dashboard_and_board() {
+    for path in ["/", "/partials/stats", "/paused"] {
+        let r = stuck(true).handle(get(path, "127.0.0.1")).await;
+        assert!(r.body.contains("role=\"alert\""), "{path}: {}", r.body);
+        assert!(r.body.contains("1 overdue run<"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn waiting_tab_offers_resume_only_when_writable() {
+    let mut req = get("/paused", "127.0.0.1");
+    req.query.insert("tab".into(), "waiting".into());
+    let writable = stuck(false).handle(req.clone()).await.body;
+    assert!(writable.contains("approve.1") && writable.contains("name=\"token\""));
+    // The overdue table never offers bulk selection here.
+    assert!(!writable.contains("wf-sel"));
+    let read_only = stuck(true).handle(req).await.body;
+    assert!(read_only.contains("approve.1") && !read_only.contains("name=\"token\""));
+}
+
+/// Without `hx-disinherit`, buttons inside a self-refreshing block inherit its `hx-select` and
+/// the action's response is filtered away.
+#[tokio::test]
+async fn refreshing_blocks_do_not_leak_their_htmx_attributes() {
+    for path in ["/paused", "/runs/cccccccc-3"] {
+        let body = panel().handle(get(path, "127.0.0.1")).await.body;
+        assert!(body.contains("hx-disinherit=\"*\""), "{path}");
+    }
+}

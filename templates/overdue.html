@@ -1,0 +1,3 @@
+{% if overdue %}<div class="alert" role="alert"><b>{{ overdue|length }}{% if overdue|length >= 50 %}+{% endif %} overdue {{ "run" if overdue|length == 1 else "runs" }}</b>
+<span>Nothing is advancing {{ "it" if overdue|length == 1 else "them" }}. Check that a queue worker is running and <code>workflow:recover</code> is scheduled.</span>
+<a href="{{ base }}/paused#overdue">View</a></div>{% endif %}

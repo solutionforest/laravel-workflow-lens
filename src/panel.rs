@@ -8,9 +8,12 @@ use std::sync::{Arc, RwLock};
 use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
+use crate::paused;
 use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
-use crate::source::{HistoryQuery, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE};
+use crate::source::{
+    HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
+};
 use crate::timeline;
 
 const SAMPLE: usize = 1000;
@@ -79,6 +82,8 @@ impl Panel {
                 include_str!("../templates/dashboard.html"),
             ),
             ("stats.html", include_str!("../templates/stats.html")),
+            ("overdue.html", include_str!("../templates/overdue.html")),
+            ("paused.html", include_str!("../templates/paused.html")),
             ("rows.html", include_str!("../templates/rows.html")),
             (
                 "workflows.html",
@@ -126,6 +131,7 @@ impl Panel {
             ("GET" | "HEAD", []) => self.dashboard(&settings).await,
             ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial().await,
             ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
+            ("GET" | "HEAD", ["paused"]) => self.paused(&req, &settings).await,
             ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
             ("GET" | "HEAD", ["runs", id]) => self.run(id, &settings).await,
@@ -199,6 +205,41 @@ impl Panel {
             Ok(overview) => self.render("stats.html", overview),
             Err(e) => Resp::text(500, &e),
         }
+    }
+
+    async fn paused(&self, req: &Req, settings: &Settings) -> Resp {
+        let (paused, overdue) = match (self.source.paused().await, self.source.overdue().await) {
+            (Ok(paused), Ok(overdue)) => (paused, overdue),
+            (Err(e), _) | (_, Err(e)) => return Resp::text(500, &e),
+        };
+        let board = paused::board(paused.entries, Timestamp::now());
+        let tab = match req.query.get("tab").map(String::as_str) {
+            Some("waiting") => "waiting",
+            Some("backoff") => "backoff",
+            _ => "sleeping",
+        };
+        let tabs: Vec<minijinja::Value> = [
+            ("sleeping", "Sleeping", board.sleeping.len()),
+            ("waiting", "Waiting for token", board.waiting.len()),
+            ("backoff", "Backoff", board.backoff.len()),
+        ]
+        .into_iter()
+        .map(|(key, label, count)| context! { key, label, count })
+        .collect();
+        let rows = match tab {
+            "waiting" => &board.waiting,
+            "backoff" => &board.backoff,
+            _ => &board.sleeping,
+        };
+        // The overdue table reuses rows.html without its selection checkboxes.
+        self.render(
+            "paused.html",
+            context! {
+                base => self.base(), page => "paused", tab, tabs, rows, overdue,
+                capped => paused.capped, limit => PAUSED_LIMIT,
+                read_only => settings.read_only,
+            },
+        )
     }
 
     async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {

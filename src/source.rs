@@ -49,6 +49,23 @@ pub struct StepRow {
     pub timed_out: bool,
 }
 
+/// An entry an unfinished run is stopped on.
+#[derive(Debug, Clone)]
+pub struct PausedEntry {
+    pub run: RunRow,
+    pub step: StepRow,
+}
+
+/// The Paused board looks at the entries of at most this many of the newest paused runs.
+pub const PAUSED_LIMIT: usize = 500;
+
+#[derive(Debug, Default)]
+pub struct Paused {
+    pub entries: Vec<PausedEntry>,
+    /// There were more runs than [`PAUSED_LIMIT`].
+    pub capped: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RunQuery {
     pub status: Option<String>,
@@ -221,6 +238,40 @@ pub trait Source: Send + Sync + 'static {
                 Some(run) => Ok(self.run(&run.id).await?.map(|(_, steps)| steps)),
                 None => Ok(None),
             }
+        })
+    }
+    /// The pending entries of waiting and pending runs.
+    fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
+        Box::pin(async move {
+            let mut runs = Vec::new();
+            for status in ["waiting", "pending"] {
+                runs.extend(
+                    self.runs(RunQuery {
+                        status: Some(status.into()),
+                        workflow: None,
+                        limit: PAUSED_LIMIT + 1,
+                    })
+                    .await?,
+                );
+            }
+            let mut paused = Paused {
+                capped: runs.len() > PAUSED_LIMIT,
+                ..Paused::default()
+            };
+            for run in runs.into_iter().take(PAUSED_LIMIT) {
+                if let Some((_, steps)) = self.run(&run.id).await? {
+                    paused.entries.extend(
+                        steps
+                            .into_iter()
+                            .filter(|step| step.status == "pending")
+                            .map(|step| PausedEntry {
+                                run: run.clone(),
+                                step,
+                            }),
+                    );
+                }
+            }
+            Ok(paused)
         })
     }
     /// Runs that should have woken or whose lease expired.

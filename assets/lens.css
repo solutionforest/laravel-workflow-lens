@@ -148,3 +148,14 @@ pre { font: 12px/1.6 var(--mono); background: var(--soft); border: 1px solid var
   .head { padding: 36px var(--px) 28px }
   th, td { padding: 12px 14px }
 }
+
+/* Overdue: the one red banner, shown above everything else. */
+section[id] { scroll-margin-top: 65px }
+.alert { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; background: var(--accent); color: #fff; padding: 14px var(--px) }
+.alert a { margin-left: auto; color: #fff; text-decoration: underline }
+.alert code { color: inherit; background: transparent }
+tr.late td:first-child { box-shadow: inset 3px 0 0 var(--accent) }
+.tabs .count { margin-left: 4px }
+.tabs .live { margin-left: auto; align-self: center; padding-bottom: 12px }
+/* The board's inline resume form sits in a table cell, without the run page's box padding. */
+td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }

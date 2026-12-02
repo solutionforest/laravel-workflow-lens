@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block body %}
+<section class="head"><p class="eyebrow">Paused</p><h1>Sleeping and waiting</h1>
+<p class="sub">What your unfinished runs are stopped on.</p></section>
+<div id="board" hx-get="{{ base }}/paused?tab={{ tab }}" hx-trigger="every 3s [window.lensIdle()]" hx-select="#board" hx-target="this" hx-swap="outerHTML" hx-disinherit="*">
+{% include "overdue.html" %}
+<section class="section">
+<nav class="tabs">{% for t in tabs %}<a href="{{ base }}/paused?tab={{ t.key }}"{% if t.key == tab %} class="on" aria-current="page"{% endif %}>{{ t.label }} <span class="count">{{ t.count }}</span></a>{% endfor %}<span class="live">Live · 3s</span></nav>
+{% if capped %}<div class="notice">Showing the entries of the {{ limit }} newest paused runs.</div>{% endif %}
+<div class="panel">{% if rows %}<table><thead><tr><th>Workflow</th>
+{% if tab == "sleeping" %}<th>Sleep</th><th>Asleep for</th><th>Wakes</th>{% elif tab == "waiting" %}<th>Token</th><th>Waiting for</th><th>Times out</th><th>Resume</th>{% else %}<th>Step</th><th>Failed attempts</th><th>Next try</th><th>Last error</th>{% endif %}
+</tr></thead><tbody>
+{% for r in rows %}<tr{% if r.overdue %} class="late"{% endif %}><td><a class="table-link" href="{{ base }}/runs/{{ r.run_id }}"><b>{{ r.workflow }}</b><span class="id">…{{ r.run_id[-8:] }}</span></a></td>
+<td>{% if tab == "waiting" %}<code>{{ r.token }}</code>{% else %}{{ r.name }}{% endif %}</td>
+<td class="num">{% if tab == "backoff" %}{{ r.tries }}{% else %}{{ r.since }}{% endif %}</td>
+<td>{% if r.due %}<span{% if r.overdue %} class="errtext"{% endif %}>{{ r.due }}</span><span class="id">{{ r.due_at[:19]|replace("T", " ") }} UTC</span>{% elif tab == "waiting" %}<span class="muted">No timeout</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+{% if tab == "waiting" %}<td>{% if read_only %}<span class="muted">Read-only</span>{% else %}<form class="resume row" hx-post="{{ base }}/runs/{{ r.run_id }}/resume" hx-target="body" hx-confirm="Resume the wait?"><input type="hidden" name="token" value="{{ r.token }}"><input name="value" placeholder="JSON, e.g. true" size="16" aria-label="value for {{ r.token }}"><button>Resume</button></form>{% endif %}</td>
+{% elif tab == "backoff" %}<td class="errtext">{{ r.error or "" }}</td>{% endif %}</tr>{% endfor %}
+</tbody></table>{% else %}<div class="empty">{% if tab == "sleeping" %}No runs are sleeping.{% elif tab == "waiting" %}No runs are waiting for a token.{% else %}No steps are waiting to retry.{% endif %}</div>{% endif %}</div>
+</section>
+{% if overdue %}<section class="section" id="overdue"><h2>Overdue <span class="count">{{ overdue|length }}</span></h2>{% set runs = overdue %}{% with read_only = true %}{% include "rows.html" %}{% endwith %}</section>{% endif %}
+</div>
+<script>window.lensIdle=function(){return !Array.prototype.some.call(document.querySelectorAll('.resume input[name=value]'),function(i){return i.value||i===document.activeElement})}</script>
+{% endblock %}

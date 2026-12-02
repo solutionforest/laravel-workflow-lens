@@ -4,6 +4,7 @@ pub mod history;
 #[cfg(feature = "laravel")]
 pub mod laravel;
 pub mod panel;
+pub mod paused;
 pub mod rules;
 pub mod settings;
 pub mod source;
