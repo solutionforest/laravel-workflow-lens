@@ -553,8 +553,8 @@ impl Panel {
                 let ctx = context! {
                     base => self.base(), page => "runs", runs, statuses => STATUSES,
                     status => status.unwrap_or_default(), workflow => workflow.unwrap_or_default(),
-                    from => from.map(|d| d.to_string()).unwrap_or_default(),
-                    through => through.map(|d| d.to_string()).unwrap_or_default(),
+                    from => from.map_or_default(|d| d.to_string()),
+                    through => through.map_or_default(|d| d.to_string()),
                     search, number, next, note, read_only => settings.read_only,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
@@ -743,12 +743,7 @@ impl Panel {
             "cancel" => self.source.cancel(id, "cancelled from workflow-lens").await,
             "retry" => self.source.retry(id).await,
             "resume" => {
-                let token = req
-                    .form
-                    .get("token")
-                    .map(String::as_str)
-                    .unwrap_or_default()
-                    .trim();
+                let token = req.form.get("token").map_or_default(String::as_str).trim();
                 let value = req
                     .form
                     .get("value")
@@ -800,19 +795,14 @@ impl Panel {
         if let Some(refused) = Self::refuse(req, settings) {
             return refused;
         }
-        let action = req
-            .form
-            .get("action")
-            .map(String::as_str)
-            .unwrap_or_default();
+        let action = req.form.get("action").map_or_default(String::as_str);
         if !["cancel", "retry"].contains(&action) {
             return Resp::text(400, "bulk supports cancel and retry");
         }
         let ids: Vec<&str> = req
             .form
             .get("ids")
-            .map(String::as_str)
-            .unwrap_or_default()
+            .map_or_default(String::as_str)
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -942,8 +932,7 @@ fn parse_alerts(
     }
     let slack_webhook = form
         .get("slack_webhook")
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|s| s.trim().to_owned());
     // HTTPS only: the server posts to this URL, so plain HTTP would leak alert text in transit
     // and make the dashboard an easy way to reach internal HTTP services.
     if !slack_webhook.is_empty()
@@ -952,10 +941,7 @@ fn parse_alerts(
     {
         return Err("Slack webhook must be an https:// URL.".into());
     }
-    let mail_to = form
-        .get("mail_to")
-        .map(|s| s.trim().to_owned())
-        .unwrap_or_default();
+    let mail_to = form.get("mail_to").map_or_default(|s| s.trim().to_owned());
     if let Some(bad) = mail_to
         .split(',')
         .map(str::trim)

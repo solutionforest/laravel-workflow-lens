@@ -154,16 +154,12 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
     let panel = PANEL.get().expect("mount ran before the first request");
     let prefix = panel.base_path();
     let path = request.path().strip_prefix(prefix).unwrap_or("/");
-    let query = request
-        .uri()
-        .query()
-        .map(|q| {
-            q.split('&')
-                .filter_map(|p| p.split_once('='))
-                .map(|(k, v)| (decode(k), decode(v)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let query = request.uri().query().map_or_default(|q| {
+        q.split('&')
+            .filter_map(|p| p.split_once('='))
+            .map(|(k, v)| (decode(k), decode(v)))
+            .collect()
+    });
     let resp = panel
         .handle(Req {
             method: request.method().to_string(),
@@ -390,29 +386,26 @@ impl Source for DbSource {
                 finished_at: text(&json, "finished_at"),
                 waiting_for: info.waiting_for().map(str::to_owned).collect(),
             };
-            let steps = json["steps"]
-                .as_array()
-                .map(|steps| {
-                    steps
-                        .iter()
-                        .map(|s| StepRow {
-                            kind: text(s, "kind").unwrap_or_default(),
-                            name: text(s, "name").unwrap_or_default(),
-                            status: text(s, "status").unwrap_or_default(),
-                            tries: s["tries"]
-                                .as_u64()
-                                .and_then(|n| u32::try_from(n).ok())
-                                .unwrap_or(0),
-                            output: text(s, "output"),
-                            error: text(s, "error"),
-                            wake_at: text(s, "wake_at"),
-                            started_at: text(s, "started_at"),
-                            finished_at: text(s, "finished_at"),
-                            timed_out: s["timed_out"].as_bool().unwrap_or(false),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let steps = json["steps"].as_array().map_or_default(|steps| {
+                steps
+                    .iter()
+                    .map(|s| StepRow {
+                        kind: text(s, "kind").unwrap_or_default(),
+                        name: text(s, "name").unwrap_or_default(),
+                        status: text(s, "status").unwrap_or_default(),
+                        tries: s["tries"]
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .unwrap_or(0),
+                        output: text(s, "output"),
+                        error: text(s, "error"),
+                        wake_at: text(s, "wake_at"),
+                        started_at: text(s, "started_at"),
+                        finished_at: text(s, "finished_at"),
+                        timed_out: s["timed_out"].as_bool().unwrap_or(false),
+                    })
+                    .collect()
+            });
             Ok(Some((run, steps)))
         })
     }
