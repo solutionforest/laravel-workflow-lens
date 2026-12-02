@@ -648,6 +648,7 @@ mod tests {
         let (builder, _guard) = test_db::builder().await;
         let app = builder.create();
         app.scope(async || test_db::fresh().await).await?;
+        GATEWAY_UP.store(false, Ordering::SeqCst);
 
         let failed = app.workflow(Charge).await;
         GATEWAY_UP.store(true, Ordering::SeqCst);

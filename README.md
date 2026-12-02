@@ -118,7 +118,7 @@ A run is **overdue** when, for more than a minute, its wake time has passed, its
 If your app renames the waits table, set `Config.waits_table`.
 
 ## Failures and recovery
-- **Failures** (`/workflows/failures`) groups failed runs by workflow, failed step and exact error text (newest 10,000). An error that contains an ID forms its own group. **Retry group** retries up to 200 of its runs.
+- **Failures** (`/workflows/failures`) groups failed runs by workflow, failed step and error message (newest 10,000), ignoring IDs and numbers so errors like `order 17 declined` and `order 18 declined` group together. **Retry group** retries up to 200 of its runs.
 - **Recover overdue** queues an advance job for each overdue run (any queue driver; up to 50 per click). Clicking twice queues duplicate jobs; the run's lease lets only one advance it at a time.
 - **Lease lost** marks a running run whose worker lease has expired.
 - **Recovery log**: each retry, cancel, resume and recover is kept with the client IP, and a retry keeps what the deleted step had said. Resume values are not stored. Behind a proxy, configure trusted proxies or the IP is the proxy's.
