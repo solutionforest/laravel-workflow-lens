@@ -2,30 +2,50 @@
 //! workflows: run history, step timelines, sleeping and waiting runs, failure recovery, trends
 //! and alerts, served from your app at `/workflows` with no frontend build.
 //!
-//! # Setup
+//! # Installation
 //!
-//! Mount the dashboard, keep summaries when runs are pruned, and schedule the recover heartbeat
-//! and the metrics and alerts tick. This is the example from the documentation site, compiled by
-//! `cargo test --doc` so it can't drift from the API:
+//! Register the service provider. It adds the dashboard's routes, migrations, history listeners
+//! and scheduled tasks, so this is the whole install:
 //!
 //! ```no_run
 //! # #[cfg(feature = "laravel")]
 //! # mod app {
-//! use std::process::ExitCode;
+//! use laravel::Application;
+//! use workflow_lens::WorkflowLens;
 //!
+//! pub fn main() -> std::process::ExitCode {
+//!     Application::configure()
+//!         .with_providers(|providers| {
+//!             providers.add(WorkflowLens::new());
+//!         })
+//!         .run()
+//! }
+//! # }
+//! # fn main() {}
+//! ```
+//!
+//! See `WorkflowLens` (with the `laravel` feature) for its options, such as `.path("/ops/workflows")`.
+//!
+//! # Wiring it yourself
+//!
+//! The provider is a shortcut for these calls. Use them directly to take only some parts, or to
+//! change one; this is also how the dashboard is set up behind a proxy:
+//!
+//! ```no_run
+//! # #[cfg(feature = "laravel")]
+//! # mod app {
 //! use laravel::Application;
 //!
-//! pub fn main() -> ExitCode {
+//! pub fn main() -> std::process::ExitCode {
 //!     Application::configure()
-//!         // Capture completed, failed and cancelled summaries before `workflow:prune` removes runs.
+//!         // Summarize finished runs, so history survives `workflow:prune`.
 //!         .with_events(|events, _| workflow_lens::history::listen(events))
 //!         .with_schedule(|schedule, _| {
 //!             schedule
 //!                 .command("workflow:recover")
-//!                 .every_five_minutes()
+//!                 .every_minute()
 //!                 .on_success(workflow_lens::audit::record_recover);
 //!             schedule.call(workflow_lens::alerts::tick).every_five_minutes();
-//!             schedule.command("workflow:prune").daily();
 //!         })
 //!         // Behind nginx, Caddy or a load balancer, trust it so the IP rules see real clients.
 //!         .with_middleware(|middleware, _| {
@@ -43,8 +63,9 @@
 //! # fn main() {}
 //! ```
 //!
-//! Each optional table has a migration helper: `history::migrate`, `audit::migrate` and
-//! `metrics::migrate` (all with the `laravel` feature). Without them the dashboard still works; it just keeps less.
+//! The tables then come from your own migrations, calling `history::migrate`, `audit::migrate`
+//! and `metrics::migrate` (all with the `laravel` feature). Each is optional: without it, the
+//! dashboard keeps less.
 //!
 //! # Without Laravel
 //!
@@ -61,6 +82,8 @@ pub mod laravel;
 pub mod metrics;
 pub mod panel;
 pub mod paused;
+#[cfg(feature = "laravel")]
+pub mod provider;
 pub mod rules;
 pub mod settings;
 pub mod source;
@@ -75,3 +98,5 @@ pub use source::{MetricPoint, MetricSeries, RunQuery, RunRow, Source, StepRow};
 
 #[cfg(feature = "laravel")]
 pub use laravel::{Config, mount, mount_with_store};
+#[cfg(feature = "laravel")]
+pub use provider::WorkflowLens;

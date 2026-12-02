@@ -21,8 +21,7 @@ const TERMINAL: [&str; 3] = ["completed", "failed", "cancelled"];
 ///
 /// # Errors
 ///
-/// Fails if the table can't be created, the workflow store isn't the database store, or
-/// the backfill can't read a run.
+/// Fails if the table can't be created or the backfill can't read a run.
 pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
     // Connection migrations can be retried if the backfill was interrupted.
     if !connection.schema().has_table(TABLE).await? {
@@ -44,13 +43,16 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
             .await?;
     }
 
+    // Backfill the runs the store already finished. Nothing to backfill with another store, or
+    // when this migration runs before the app's own workflow tables exist.
     let config = config::config();
     let Some(StoreConfig::Database(store)) = config.workflow.stores.get(&config.workflow.default)
     else {
-        return Err(laravel::Error::msg(
-            "Workflow Lens history requires a database workflow store",
-        ));
+        return Ok(());
     };
+    if !connection.schema().has_table(&store.runs_table).await? {
+        return Ok(());
+    }
     let mut last_id = None::<String>;
     loop {
         let mut runs = connection

@@ -134,69 +134,64 @@ Laravel Rust gives you a rock-solid durable workflow engine. Once those workflow
 
 ---
 
-## Quick Install
+## Installation
 
-Requires `laravel-rust` 0.1.4 with the database workflow store (`WORKFLOW_STORE=database`) and a queue worker (`queue:work`).
+Workflow Lens needs `laravel-rust` 0.1.4 with the database workflow store (`WORKFLOW_STORE=database`) and a queue worker.
 
-### 1. Add the crate
-
-Enable the database feature matching your app (`sqlite`, `postgres`, or `mysql` — also used for MariaDB with a `mariadb://` URL):
+Add the crate, with the database feature your app uses (`sqlite`, `postgres` or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
 
 ```toml
 [dependencies]
 workflow-lens = { version = "0.2", features = ["postgres"] }
 ```
 
-### 2. Add migrations
-
-Add Laravel's workflow tables plus the optional Workflow Lens tables (retained history, recovery audit log, and 5-minute metric snapshots):
+Then register the service provider:
 
 ```rust
-// database/migrations/2026_01_01_000000_create_workflow_tables.rs
-laravel::workflow::tables!();
+use laravel::Application;
+use workflow_lens::WorkflowLens;
 
-// database/migrations/2026_01_01_000002_create_workflow_lens_history.rs  (optional)
-pub async fn migrate(conn: &laravel::db::AnyConnection) -> laravel::Result<()> {
-    workflow_lens::history::migrate(conn).await
-}
-
-// database/migrations/2026_01_01_000003_create_workflow_lens_audit.rs    (optional)
-pub async fn migrate(conn: &laravel::db::AnyConnection) -> laravel::Result<()> {
-    workflow_lens::audit::migrate(conn).await
-}
-
-// database/migrations/2026_01_01_000004_create_workflow_lens_metrics.rs  (optional)
-pub async fn migrate(conn: &laravel::db::AnyConnection) -> laravel::Result<()> {
-    workflow_lens::metrics::migrate(conn).await
+fn main() -> std::process::ExitCode {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(WorkflowLens::new());
+        })
+        .run()
 }
 ```
 
-### 3. Mount `/workflows`
+Run your migrations and start the scheduler and a queue worker:
 
-Register the dashboard, event listener, and scheduled tasks on your `Application::configure()` builder:
-
-```rust
-Application::configure()
-    .with_events(|events, _| workflow_lens::history::listen(events))
-    .with_migrations(laravel::db::migrations!("database/migrations"))
-    .with_schedule(|schedule, _| {
-        schedule
-            .command("workflow:recover")
-            .every_five_minutes()
-            .on_success(workflow_lens::audit::record_recover);
-        schedule
-            .call(workflow_lens::alerts::tick)
-            .every_five_minutes();
-        schedule.command("workflow:prune").daily();
-    })
-    .with_routing(|routing, _| {
-        routing.routes(|route| {
-            workflow_lens::mount(route, workflow_lens::Config::default());
-        });
-    })
+```shell
+./app migrate
+./app queue:work
+./app schedule:work
 ```
 
-Run `migrate`, start your server and `queue:work`, and open **`/workflows`**.
+Open **`/workflows`**. By default only `localhost` can see it.
+
+### What the provider registers
+
+| | |
+|---|---|
+| **Routes** | The dashboard at `/workflows`. |
+| **Migrations** | The history, audit and metrics tables, run by your app's `migrate`. |
+| **Listeners** | Finished runs are summarized, so their history survives `workflow:prune`. |
+| **Schedule** | `workflow:recover` every minute, reporting its heartbeat to the dashboard, and the metrics and alerts tick every five minutes. |
+
+### Configuration
+
+Every option has a default:
+
+```rust
+WorkflowLens::new()
+    .path("/ops/workflows")                     // serve it somewhere else
+    .settings_path("/var/lib/app/lens.json")    // where the settings panel saves
+    .without_recover_schedule()                 // you schedule `workflow:recover` yourself
+    .without_alerts_schedule()                  // no metric snapshots or alerts
+```
+
+Table names come from your workflow store config, so a renamed table needs no setting. Access rules, read-only mode and alert channels are edited in the dashboard's **Settings** page.
 
 > **Going to production?** Read the **[Documentation Site](https://solutionforest.github.io/workflow-lens/)** for trusted reverse proxy setup, IP allow/deny rules, Slack & email alert configuration, Prometheus scraping, and MariaDB/PostgreSQL notes.
 

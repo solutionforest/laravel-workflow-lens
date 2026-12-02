@@ -87,14 +87,14 @@
         <ul class="nav-list">
           <li><a href="#introduction" class="active">Introduction</a></li>
           <li><a href="#installation">Installation</a></li>
-          <li><a href="#migrations">Database Migrations</a></li>
           <li><a href="#application-setup">Application Setup</a></li>
+          <li><a href="#migrations">What the Provider Registers</a></li>
         </ul>
       </div>
       <div class="nav-group">
         <p class="nav-title">Configuration &amp; Security</p>
         <ul class="nav-list">
-          <li><a href="#configuration">Crate Configuration</a></li>
+          <li><a href="#configuration">Configuration</a></li>
           <li><a href="#access-control">IP Rules &amp; Read-Only Mode</a></li>
           <li><a href="#reverse-proxies">Reverse Proxies</a></li>
         </ul>
@@ -222,128 +222,76 @@ workflow-lens = { version = <span class="str">"0.2"</span>, features = [<span cl
           </p>
         </div>
 
-        <h2 id="migrations">Database Migrations</h2>
-        <p>
-          Workflow Lens works immediately against Laravel's built-in <code>workflow_*</code> tables.
-          To unlock history retention across <code>workflow:prune</code>, operator audit trails, recover
-          heartbeats, and 5-minute metrics snapshots, add the optional migrations after
-          <code>laravel::workflow::tables!()</code>:
-        </p>
-
-        <div class="code-block">
-          <div class="code-bar"><span>database/migrations/2026_01_01_000000_create_workflow_tables.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="cm">// Built-in Laravel Rust workflow tables (required).</span>
-laravel::workflow::<span class="fn">tables!</span>();</code></pre>
-        </div>
-
-        <div class="code-block">
-          <div class="code-bar"><span>database/migrations/2026_01_01_000002_create_workflow_lens_history.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="cm">// Optional: retains terminal run summaries &amp; searchable attributes after `workflow:prune`.</span>
-<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
-    workflow_lens::history::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
-}</code></pre>
-        </div>
-
-        <div class="code-block">
-          <div class="code-bar"><span>database/migrations/2026_01_01_000003_create_workflow_lens_audit.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="cm">// Optional: records retry/cancel/resume/recover actions &amp; workflow:recover heartbeats.</span>
-<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
-    workflow_lens::audit::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
-}</code></pre>
-        </div>
-
-        <div class="code-block">
-          <div class="code-bar"><span>database/migrations/2026_01_01_000004_create_workflow_lens_metrics.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="cm">// Optional (Phase 7b): persists 5-minute trend snapshots &amp; alert cooldown state.</span>
-<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
-    workflow_lens::metrics::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
-}</code></pre>
-        </div>
-
-        <div class="callout tip">
-          <span class="callout-title">Graceful Degradation</span>
-          <p>
-            Every optional table checks <code>has_table</code> before reading or writing. You can deploy
-            the dashboard first and add history, audit, or metrics tables whenever you are ready —
-            nothing crashes if an optional table is absent.
-          </p>
-        </div>
-
         <h2 id="application-setup">Application Setup</h2>
         <p>
-          Configure Workflow Lens in the shared <code>Application::configure()</code> builder used by
-          your web server, queue worker, and CLI binary. Register the history event listener before
-          other workflow listeners, schedule <code>workflow:recover</code> with the heartbeat hook,
-          and mount the dashboard under <code>routing.routes</code>:
+          Register the service provider in the <code>Application::configure()</code> builder that
+          your web server, queue worker and scheduler share. That is the whole install:
         </p>
 
         <div class="code-block">
           <div class="code-bar"><span>src/main.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="kw">use</span> std::process::<span class="ty">ExitCode</span>;
-<span class="kw">use</span> laravel::<span class="ty">Application</span>;
+          <pre><code><span class="kw">use</span> laravel::<span class="ty">Application</span>;
+<span class="kw">use</span> workflow_lens::<span class="ty">WorkflowLens</span>;
 
-<span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">ExitCode</span> {
+<span class="kw">fn</span> <span class="fn">main</span>() -&gt; std::process::<span class="ty">ExitCode</span> {
     <span class="ty">Application</span>::<span class="fn">configure</span>()
-        <span class="cm">// 1. Capture completed/failed/cancelled summaries before prune removes them.</span>
-        .<span class="fn">with_events</span>(|events, _| workflow_lens::history::<span class="fn">listen</span>(events))
-        .<span class="fn">with_migrations</span>(laravel::db::<span class="fn">migrations!</span>(<span class="str">"database/migrations"</span>))
-        <span class="cm">// 2. Keep overdue recovery, pruning, and 5-minute metrics/alerts scheduled.</span>
-        .<span class="fn">with_schedule</span>(|schedule, _| {
-            schedule
-                .<span class="fn">command</span>(<span class="str">"workflow:recover"</span>)
-                .<span class="fn">every_five_minutes</span>()
-                .<span class="fn">on_success</span>(workflow_lens::audit::record_recover);
-            schedule
-                .<span class="fn">call</span>(workflow_lens::alerts::tick)
-                .<span class="fn">every_five_minutes</span>();
-            schedule.<span class="fn">command</span>(<span class="str">"workflow:prune"</span>).<span class="fn">daily</span>();
-        })
-        <span class="cm">// 3. Configure trusted proxies if deployed behind nginx, Caddy, or a load balancer.</span>
-        .<span class="fn">with_middleware</span>(|middleware, _| {
-            middleware.<span class="fn">trust_proxies</span>([<span class="str">"10.0.0.0/8"</span>]);
-        })
-        <span class="cm">// 4. Mount inside `routes` (not `web`): Workflow Lens guards its own writes.</span>
-        .<span class="fn">with_routing</span>(|routing, _| {
-            routing.<span class="fn">routes</span>(|route| {
-                workflow_lens::<span class="fn">mount</span>(route, workflow_lens::<span class="ty">Config</span>::<span class="fn">default</span>());
-            });
+        .<span class="fn">with_providers</span>(|providers| {
+            providers.<span class="fn">add</span>(<span class="ty">WorkflowLens</span>::<span class="fn">new</span>());
         })
         .<span class="fn">run</span>()
 }</code></pre>
         </div>
 
-        <p>Run migrations, keep a queue worker alive, and wire the standard Laravel scheduler cron:</p>
+        <p>Then run migrations, a queue worker and the scheduler, and open <code>/workflows</code>:</p>
 
         <div class="code-block">
           <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code><span class="cm"># Run migrations before deploying listeners</span>
-./app migrate
-
-<span class="cm"># Run the queue worker (supervise with systemd / supervisor)</span>
+          <pre><code>./app migrate
 ./app queue:work
-
-<span class="cm"># Crontab entry for the scheduler (recover heartbeat, pruning, metrics &amp; alerts)</span>
-* * * * * cd /srv/app &amp;&amp; ./app schedule:run &gt;&gt; /dev/null 2&gt;&amp;1</code></pre>
+./app schedule:work   <span class="cm"># or a crontab entry running `./app schedule:run` every minute</span></code></pre>
         </div>
 
-        <h2 id="configuration">Crate Configuration</h2>
-        <p>
-          Pass a custom <code>workflow_lens::Config</code> to change the URL mount prefix, settings
-          file location, or custom workflow table names:
-        </p>
+        <h2 id="migrations">What the Provider Registers</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th></th><th>What</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Routes</strong></td><td>The dashboard at <code>/workflows</code>, inside <code>routes</code> (not <code>web</code>): it guards its own writes, so it needs no session or CSRF middleware.</td></tr>
+              <tr><td><strong>Migrations</strong></td><td>The <code>workflow_lens_history</code>, <code>workflow_lens_audit</code>, <code>workflow_lens_metrics</code> and <code>workflow_lens_alerts</code> tables. They run with your app's <code>migrate</code>, after your own <code>laravel::workflow::tables!()</code> migration.</td></tr>
+              <tr><td><strong>Listeners</strong></td><td>Completed, failed and cancelled runs are summarized, so their history survives <code>workflow:prune</code>.</td></tr>
+              <tr><td><strong>Schedule</strong></td><td><code>workflow:recover</code> every minute, which reports its heartbeat to the dashboard, and the metrics and alerts tick every five minutes.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="configuration">Configuration</h2>
+        <p>Every option has a default, so chain only what you change:</p>
 
         <div class="code-block">
-          <div class="code-bar"><span>src/routes.rs</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre><code>workflow_lens::<span class="fn">mount</span>(
-    route,
-    workflow_lens::<span class="ty">Config</span> {
-        prefix: <span class="str">"/ops/workflows"</span>.<span class="fn">into</span>(),
-        settings_path: <span class="str">"/var/lib/myapp/workflow-lens.json"</span>.<span class="fn">into</span>(),
-        runs_table: <span class="str">"workflow_runs"</span>.<span class="fn">into</span>(),
-        steps_table: <span class="str">"workflow_steps"</span>.<span class="fn">into</span>(),
-        waits_table: <span class="str">"workflow_waits"</span>.<span class="fn">into</span>(),
-    },
-);</code></pre>
+          <div class="code-bar"><span>src/main.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="ty">WorkflowLens</span>::<span class="fn">new</span>()
+    .<span class="fn">path</span>(<span class="str">"/ops/workflows"</span>)                   <span class="cm">// serve it somewhere else</span>
+    .<span class="fn">settings_path</span>(<span class="str">"/var/lib/app/lens.json"</span>)  <span class="cm">// where the settings panel saves</span>
+    .<span class="fn">without_recover_schedule</span>()               <span class="cm">// you schedule `workflow:recover` yourself</span>
+    .<span class="fn">without_alerts_schedule</span>()                <span class="cm">// no metric snapshots or alerts</span></code></pre>
+        </div>
+
+        <p>
+          Table names come from your workflow store config, so a renamed table needs no setting.
+          Access rules, read-only mode and alert channels are edited on the dashboard's
+          <strong>Settings</strong> page.
+        </p>
+
+        <div class="callout tip">
+          <span class="callout-title">Wiring it yourself</span>
+          <p>
+            The provider is a shortcut. To take only some parts, call
+            <code>workflow_lens::mount</code>, <code>history::listen</code>,
+            <code>audit::record_recover</code>, <code>alerts::tick</code> and the
+            <code>history</code> / <code>audit</code> / <code>metrics</code> <code>::migrate</code>
+            helpers yourself. The <a href="https://docs.rs/workflow-lens">API documentation</a> has the
+            compiled example.
+          </p>
         </div>
 
         <h2 id="access-control">IP Rules &amp; Read-Only Mode</h2>
@@ -584,9 +532,9 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
       <ul class="toc-list">
         <li><a href="#introduction">Introduction</a></li>
         <li><a href="#installation">Installation</a></li>
-        <li><a href="#migrations">Database Migrations</a></li>
         <li><a href="#application-setup">Application Setup</a></li>
-        <li><a href="#configuration">Crate Configuration</a></li>
+        <li><a href="#migrations">What the Provider Registers</a></li>
+        <li><a href="#configuration">Configuration</a></li>
         <li><a href="#access-control">IP Rules &amp; Read-Only</a></li>
         <li><a href="#reverse-proxies">Reverse Proxies</a></li>
         <li><a href="#dashboard-and-workflows">Dashboard &amp; Workflows</a></li>
