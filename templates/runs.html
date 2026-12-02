@@ -1,21 +1,24 @@
 {% extends "base.html" %}{% block body %}
-{% if workflow %}<p class="back"><a class="muted" href="{{ base }}/catalog">&larr; Workflows</a></p>{% endif %}
-<h1>{{ workflow if workflow else "Runs" }}</h1><p class="sub">Run history, newest first.</p>
+<section class="head"><p class="eyebrow">{% if workflow %}<a href="{{ base }}/catalog">Workflows</a> / Run history{% else %}Run history{% endif %}</p>
+<h1>{{ workflow if workflow else "Runs" }}</h1><p class="sub">Every run, newest first. Filter by status, dates, run ID or attribute.</p></section>
+<section class="section">
 {% set filters %}workflow={{ workflow|urlencode }}&amp;from={{ from|urlencode }}&amp;through={{ through|urlencode }}&amp;search={{ search|urlencode }}{% endset %}
 <div class="tabs"><a href="{{ base }}/runs?{{ filters }}" {% if not status %}class="on" aria-current="page"{% endif %}>All</a>
 {% for s in statuses %}<a href="{{ base }}/runs?status={{ s }}&amp;{{ filters }}" {% if s==status %}class="on" aria-current="page"{% endif %}>{{ s|title }}</a>{% endfor %}</div>
-{% if note %}<div class="notice">{{ note }}</div>{% endif %}
-<form method="get" action="{{ base }}/runs" class="panel history-filters">
+<form method="get" action="{{ base }}/runs" class="filters">
 <input type="hidden" name="status" value="{{ status }}">
-<label>Workflow<input name="workflow" value="{{ workflow }}" placeholder="Workflow name"></label>
+<label>Workflow<input name="workflow" value="{{ workflow }}" placeholder="e.g. order.fulfil"></label>
 <label>Search<input name="search" value="{{ search }}" placeholder="Run ID or attribute"></label>
 <label>From (UTC)<input type="date" name="from" value="{{ from }}"></label>
 <label>Through (UTC)<input type="date" name="through" value="{{ through }}"></label>
-<button class="primary">Apply filters</button>
-{% if workflow or search or from or through %}<a class="muted" href="{{ base }}/runs?status={{ status|urlencode }}">Clear filters</a>{% endif %}
+<button class="primary">Apply</button>
 </form>
+{% if workflow or search or from or through %}<p style="margin:14px 0 0"><a class="link" href="{{ base }}/runs?status={{ status|urlencode }}">Clear filters</a></p>{% endif %}
+</section>
+<section class="section">
+{% if note %}<div class="notice">{{ note }}</div>{% endif %}
 {% if not read_only %}
-<div class="row"><span class="muted">Selected runs</span><button onclick="return wfBulk('retry')">Retry</button><button class="danger" onclick="return wfBulk('cancel')">Cancel</button></div>
+<div class="toolbar"><span class="mono faint">Selected runs</span><span class="row"><button onclick="return wfBulk('retry')">Retry</button><button class="danger" onclick="return wfBulk('cancel')">Cancel</button></span></div>
 <form id="wf-bulk" hx-post="{{ base }}/runs/bulk" hx-target="body" hx-confirm="Apply to all selected runs?" hidden>
 <input name="action" id="wf-action"><input name="ids" id="wf-ids"><input name="status" value="{{ status }}"><input name="workflow" value="{{ workflow }}">
 <input name="from" value="{{ from }}"><input name="through" value="{{ through }}"><input name="search" value="{{ search }}"><input name="page" value="{{ number }}">
@@ -23,5 +26,6 @@
 <script>function wfBulk(a){var ids=[].map.call(document.querySelectorAll('.wf-sel:checked'),function(c){return c.value}).join(',');if(!ids){return false}
 document.getElementById('wf-action').value=a;document.getElementById('wf-ids').value=ids;htmx.trigger('#wf-bulk','submit');return false}</script>
 {% endif %}
-<div {% if number == 1 %}hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&amp;{{ filters }}" hx-trigger="every 3s [!document.querySelector('.wf-sel:checked') && !document.activeElement.closest('.panel, .pagination')]" hx-swap="innerHTML"{% endif %}>{% include "rows.html" %}</div>
+<div {% if number == 1 %}hx-get="{{ base }}/runs/rows?status={{ status|urlencode }}&amp;{{ filters }}" hx-trigger="every 3s [!document.querySelector('.wf-sel:checked') && !document.activeElement.closest('.filters, .pagination')]" hx-swap="innerHTML"{% endif %}>{% include "rows.html" %}</div>
+</section>
 {% endblock %}

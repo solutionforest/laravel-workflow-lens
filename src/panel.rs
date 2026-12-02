@@ -10,7 +10,7 @@ use minijinja::{Environment, context};
 
 use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
-use crate::source::{HistoryQuery, RunQuery, RunRow, STATUSES, Source};
+use crate::source::{HistoryQuery, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE};
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
@@ -112,7 +112,7 @@ impl Panel {
             return Resp::text(403, "Forbidden");
         }
         let is_settings = req.path == "/settings";
-        if !settings.enabled && !is_settings && req.path != "/assets/htmx.js" {
+        if !settings.enabled && !is_settings && !req.path.starts_with("/assets/") {
             return Resp::text(404, "Not Found");
         }
         let segments: Vec<&str> = req
@@ -136,6 +136,15 @@ impl Panel {
                 status: 200,
                 content_type: "text/javascript; charset=utf-8",
                 body: include_str!("htmx.min.js").to_owned(),
+            },
+            ("GET" | "HEAD", ["assets", "lens.css"]) => Resp {
+                status: 200,
+                content_type: "text/css; charset=utf-8",
+                body: concat!(
+                    include_str!("../assets/fonts.css"),
+                    include_str!("../assets/lens.css")
+                )
+                .to_owned(),
             },
             _ => Resp::text(404, "Not Found"),
         }
@@ -271,7 +280,7 @@ impl Panel {
             Ok(workflows) => self.render(
                 "workflows.html",
                 context! {
-                    base => self.base(), page => "workflows", workflows,
+                    base => self.base(), page => "workflows", workflows, sample => WORKFLOW_SAMPLE,
                 },
             ),
             Err(e) => Resp::text(500, &e),

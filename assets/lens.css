@@ -1,0 +1,139 @@
+/* Workflow Lens. Laravel.com-style: an off-white page, one framed column with thin rules,
+   square corners, shared-border grids, and small mono labels. */
+:root {
+  --bg: #fdfdfc; --card: #fff; --soft: #f7f7f5;
+  --line: #e9e8e6; --line-strong: #d7d6d2;
+  --text: #21201c; --muted: #63635e; --faint: #8f8e88;
+  --accent: #f53003; --err: #c21f00; --warn: #b45309;
+  --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --w: 1200px; --px: 40px;
+}
+* { box-sizing: border-box }
+html { background: var(--bg) }
+body { margin: 0; font: 15px/1.6 var(--sans); letter-spacing: -.01em; color: var(--text); -webkit-font-smoothing: antialiased }
+a { color: inherit; text-decoration: none }
+code, .mono { font-family: var(--mono); font-size: 13px; letter-spacing: 0 }
+.muted { color: var(--muted) } .faint { color: var(--faint) } .errtext { color: var(--err) }
+
+/* Frame: the header bar and the page share the same bordered column. */
+header { position: sticky; top: 0; z-index: 5; background: rgba(253, 253, 252, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line) }
+.bar, .frame { max-width: var(--w); margin: 0 auto; border-left: 1px solid var(--line); border-right: 1px solid var(--line) }
+.bar { height: 64px; padding: 0 var(--px); display: flex; align-items: center; gap: 28px }
+.frame { min-height: calc(100vh - 65px); display: flex; flex-direction: column }
+main { flex: 1 }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.02em; margin-right: 12px }
+.brand svg { display: block }
+.bar nav { display: flex; gap: 24px; height: 100%; flex: 1 }
+.bar nav a { display: flex; align-items: center; height: 100%; color: var(--muted) }
+.bar nav a:hover { color: var(--text) }
+.bar nav a.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--text) }
+.bar nav .end { margin-left: auto }
+
+/* Page heading and sections, separated by full-width rules. */
+.head { padding: 56px var(--px) 40px; border-bottom: 1px solid var(--line) }
+.eyebrow, h2 { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 0 0 16px }
+.eyebrow a:hover { color: var(--text) }
+h1 { font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.035em; margin: 0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+.sub { margin: 14px 0 0; color: var(--muted); font-size: 16px; max-width: 680px }
+.section { padding: 32px var(--px); border-bottom: 1px solid var(--line) }
+.section > p:last-child { margin-bottom: 0 }
+h2 { display: flex; align-items: center; gap: 10px }
+h2 .count { color: var(--text) }
+.live { display: inline-flex; align-items: center; gap: 8px; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint) }
+.live::before { content: ""; width: 6px; height: 6px; background: #10b981 }
+footer { display: flex; justify-content: space-between; padding: 20px var(--px); font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint) }
+
+/* Shared-border grid: stat cards and run facts. */
+.cards, .facts { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line) }
+.cards { grid-template-columns: repeat(6, 1fr) }
+.card { background: var(--card); padding: 20px; display: flex; flex-direction: column; gap: 20px }
+a.card:hover { background: var(--soft) }
+.card .label { display: flex; align-items: center; gap: 8px; font: 500 12px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+.card b { font-size: 36px; line-height: 1; font-weight: 500; letter-spacing: -.03em }
+.facts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) }
+.facts > div { background: var(--card); padding: 16px 20px; overflow-wrap: anywhere }
+.facts span.k { display: block; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 10px }
+
+/* Tables. */
+.panel { background: var(--card); border: 1px solid var(--line); overflow: auto }
+table { width: 100%; border-collapse: collapse }
+th, td { text-align: left; padding: 14px 20px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding-top: 14px; padding-bottom: 14px }
+tbody tr:last-child td { border-bottom: 0 }
+tbody tr:hover { background: var(--soft) }
+td.num { font-variant-numeric: tabular-nums }
+.table-link b { font-weight: 500 }
+.table-link:hover b { text-decoration: underline; text-underline-offset: 3px }
+.id { display: block; font: 12px/1.4 var(--mono); color: var(--faint); margin-top: 2px }
+.empty { padding: 40px 20px; text-align: center; color: var(--muted) }
+.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums }
+
+/* Status. */
+.pill { display: inline-flex; align-items: center; gap: 7px; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 6px 8px; border: 1px solid var(--line); background: var(--card); white-space: nowrap; vertical-align: middle }
+.dot { width: 6px; height: 6px; background: #a3a3a3; display: inline-block; flex: none }
+.s-completed .dot { background: #10b981 } .s-failed .dot { background: var(--accent) } .s-waiting .dot { background: #f59e0b }
+.s-running .dot { background: #3b82f6 } .s-pending .dot { background: #8b5cf6 } .s-cancelled .dot { background: #a3a3a3 }
+.tag { display: inline-block; margin-left: 8px; padding: 3px 6px; border: 1px solid var(--line); font: 500 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); vertical-align: middle }
+
+/* Controls. */
+input, textarea, select { font: 15px var(--sans); letter-spacing: -.01em; color: var(--text); height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 0; background: var(--card) }
+textarea { height: auto; padding: 10px 12px; width: 100%; font: 13px/1.6 var(--mono) }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--text) }
+input[type=checkbox] { height: 16px; width: 16px; accent-color: var(--text); margin: 3px 0 0 }
+button, .btn { font: 500 14px/1 var(--sans); letter-spacing: -.01em; height: 38px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 0; background: var(--card); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; gap: 8px }
+button:hover, .btn:hover { border-color: var(--text) }
+button.primary, .btn.primary { background: var(--text); border-color: var(--text); color: #fff }
+button.primary:hover { background: #000 }
+button.danger { color: var(--err) } button.danger:hover { border-color: var(--err) }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.spread { justify-content: space-between }
+.link { color: var(--muted); border-bottom: 1px solid var(--line-strong) } .link:hover { color: var(--text); border-color: var(--text) }
+
+/* Tabs: underline style, like the laravel.com nav. */
+.tabs { display: flex; gap: 24px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 24px }
+.tabs a { padding: 0 0 12px; color: var(--muted) } .tabs a:hover { color: var(--text) }
+.tabs a.on { color: var(--text); box-shadow: inset 0 -1px 0 var(--text) }
+
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 16px; align-items: end }
+.filters label { display: grid; gap: 8px; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint) }
+.filters input { width: 100% }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; min-height: 38px }
+.pagination { display: flex; align-items: center; justify-content: space-between; margin-top: 16px }
+.pagination .mono { color: var(--faint) }
+
+/* Messages. */
+.notice { background: var(--card); border: 1px solid var(--line); border-left: 2px solid var(--warn); padding: 14px 18px; margin: 0 0 24px }
+.notice.err { border-left-color: var(--accent); color: var(--err) }
+.notice.ok { border-left-color: #10b981 }
+
+/* Run timeline: numbered rows like the laravel.com feature lists. */
+.step { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--line) }
+.step:last-child { border-bottom: 0 }
+.step .n { font: 500 12px/1.9 var(--mono); color: var(--faint) }
+.step .name { font-weight: 500 }
+.step .meta { font: 12px/1.9 var(--mono); color: var(--faint); margin-left: 8px }
+.step .pill { align-self: start }
+pre { font: 12px/1.6 var(--mono); background: var(--soft); border: 1px solid var(--line); padding: 10px 12px; overflow: auto; max-height: 220px; margin: 10px 0 0 }
+.resume { padding: 20px }
+.resume p { margin: 0 0 14px }
+
+/* Settings. */
+.setting { display: flex; gap: 14px; padding: 20px; border-bottom: 1px solid var(--line); cursor: pointer }
+.setting b { font-weight: 500 } .setting small { display: block; color: var(--muted); font-size: 14px; margin-top: 2px }
+.setting.block { display: block; cursor: default; border-bottom: 0 }
+
+@media (max-width: 900px) {
+  :root { --px: 24px }
+  .cards { grid-template-columns: repeat(3, 1fr) }
+  .filters { grid-template-columns: 1fr 1fr }
+  h1 { font-size: 32px }
+}
+@media (max-width: 560px) {
+  :root { --px: 16px }
+  .bar { gap: 16px; overflow-x: auto } .bar nav { gap: 16px } .brand span { display: none }
+  .cards { grid-template-columns: 1fr 1fr }
+  .filters { grid-template-columns: 1fr }
+  .head { padding: 36px var(--px) 28px }
+  th, td { padding: 12px 14px }
+}

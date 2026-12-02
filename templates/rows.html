@@ -1,15 +1,14 @@
-<div class="panel">{% if runs %}<table><thead><tr>{% if not read_only %}<th></th>{% endif %}<th>Workflow / Run</th><th>Status</th><th>Started (UTC)</th><th>Error</th></tr></thead><tbody>
-{% for r in runs %}<tr>{% if not read_only %}<td>{% if r.archived_steps is none %}<input type="checkbox" class="wf-sel" value="{{ r.id }}" aria-label="Select run {{ r.id }}">{% endif %}</td>{% endif %}
-<td><a class="table-link" href="{{ base }}/runs/{{ r.id }}"><b>{{ r.workflow }}</b><br><span class="mono muted">…{{ r.id[-8:] }}</span></a>
-{% if r.archived_steps is not none %}<span class="archive-tag">Archived</span>{% endif %}</td>
+<div class="panel">{% if runs %}<table><thead><tr>{% if not read_only %}<th style="width:44px"></th>{% endif %}<th>Workflow / Run</th><th>Status</th><th>Started (UTC)</th><th>Error</th></tr></thead><tbody>
+{% for r in runs %}{% set archived = r.archived_steps is defined and r.archived_steps is not none %}<tr>{% if not read_only %}<td>{% if not archived %}<input type="checkbox" class="wf-sel" value="{{ r.id }}" aria-label="Select run {{ r.id }}">{% endif %}</td>{% endif %}
+<td><a class="table-link" href="{{ base }}/runs/{{ r.id }}"><b>{{ r.workflow }}</b>{% if archived %}<span class="tag">Archived</span>{% endif %}<span class="id">…{{ r.id[-8:] }}</span></a></td>
 <td><span class="pill s-{{ r.status }}"><span class="dot"></span>{{ r.status }}</span></td>
-<td class="muted">{{ r.created_at[:19]|replace("T", " ") }}</td><td class="errtext">{{ r.error or "" }}</td></tr>{% endfor %}
+<td class="when">{{ r.created_at[:19]|replace("T", " ") }}</td><td class="errtext">{{ r.error or "" }}</td></tr>{% endfor %}
 </tbody></table>{% else %}<div class="empty">No matching runs.</div>{% endif %}</div>
-{% if number > 1 or next %}
+{% if number is defined and (number > 1 or next) %}
 {% set page_url %}{{ base }}/runs?status={{ status|urlencode }}&amp;workflow={{ workflow|urlencode }}&amp;from={{ from|urlencode }}&amp;through={{ through|urlencode }}&amp;search={{ search|urlencode }}&amp;page={% endset %}
 <nav class="pagination" aria-label="Run history pages">
-{% if number > 1 %}<a href="{{ page_url }}{{ number - 1 }}">Previous</a>{% endif %}
-<span class="muted">Page {{ number }}</span>
-{% if next %}<a href="{{ page_url }}{{ number + 1 }}">Next</a>{% endif %}
+<span>{% if number > 1 %}<a class="btn" href="{{ page_url }}{{ number - 1 }}">Previous</a>{% endif %}</span>
+<span class="mono">Page {{ number }}</span>
+<span>{% if next %}<a class="btn" href="{{ page_url }}{{ number + 1 }}">Next</a>{% endif %}</span>
 </nav>
 {% endif %}

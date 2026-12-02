@@ -62,6 +62,8 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 
 ### Dashboard
 ![Dashboard](docs/screenshots/1-dashboard.png)
+### Workflows
+![Workflows](docs/screenshots/2-workflows.png)
 ### Runs
 ![Runs](docs/screenshots/2-runs.png)
 ### A failed run
@@ -70,6 +72,11 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ![Waiting run](docs/screenshots/5-waiting-run.png)
 ### Settings
 ![Settings](docs/screenshots/7-settings.png)
+### An archived run, after `workflow:prune`
+![Archived run](docs/screenshots/8-archived-run.png)
+
+## Design and fonts
+The UI follows the laravel.com look: an off-white page in one framed column, thin rules instead of shadows, square corners and small mono labels. It uses [Instrument Sans](https://github.com/Instrument/instrument-sans) and [IBM Plex Mono](https://github.com/IBM/plex) (SIL Open Font License 1.1), embedded in `/assets/lens.css` so nothing loads from a CDN. laravel.com's own typeface is licensed, so it isn't bundled. To change the fonts, replace the files in `assets/fonts/` and run `python3 assets/build-fonts.py`.
 
 ## Alternatives
 [laravel-rust-studio](https://github.com/n7olkachev/laravel-rust-studio) (community, MIT) is a broader inspector (requests, queries, mail, queues) that also lists workflow runs and can resume, retry and cancel them. This crate is only a workflow dashboard, with IP access rules and an on/off panel.
