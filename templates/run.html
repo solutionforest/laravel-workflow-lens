@@ -3,10 +3,12 @@
 <div id="run"{% if timeline is defined and timeline.live %} hx-get="{{ base }}/runs/{{ run.id }}/live" hx-trigger="every 3s [window.lensIdle()]" hx-select="#run" hx-target="this" hx-swap="outerHTML" hx-disinherit="*"{% endif %}>
 <section class="head"><p class="eyebrow"><a href="{{ base }}/runs">Runs</a> / {{ run.id[-8:] }}</p>
 <div class="row spread"><h1>{{ run.workflow }} <span class="pill s-{{ run.status }}"><span class="dot"></span>{{ run.status }}</span></h1>
-{% if not read_only %}<div class="row">
+<div class="row">
+{% if trace %}<a class="btn" href="{{ trace }}" target="_blank" rel="noopener noreferrer">Open trace</a>{% endif %}
+{% if not read_only %}
 {% if run.status == "failed" %}<button class="primary" hx-post="{{ base }}/runs/{{ run.id }}/retry" hx-target="body" hx-confirm="Retry this run from the failed step?">Retry</button>{% endif %}
 {% if run.status in ["pending","running","waiting"] %}<button class="danger" hx-post="{{ base }}/runs/{{ run.id }}/cancel" hx-target="body" hx-confirm="Cancel this run?">Cancel run</button>{% endif %}
-</div>{% endif %}</div></section>
+{% endif %}</div></div></section>
 <section class="section">
 {% if note %}<div class="notice">{{ note }}</div>{% endif %}
 {% if lost %}<div class="notice err"><b>Lease lost.</b> The worker running this run stopped renewing its lease and may have crashed. It continues when a worker claims it again.</div>{% endif %}

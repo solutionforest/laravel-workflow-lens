@@ -121,6 +121,16 @@ status:failed workflow:order.* channel:partner after:2026-12-01 before:2026-12-3
 
 `workflow:` takes `*` wildcards, `after:` and `before:` are inclusive UTC dates, any other `name:value` matches that run attribute exactly, and a bare word matches part of a run ID or attribute. Quote values with spaces (`team:"north west"`). **Save view** keeps the current filter under a name, shared by everyone who opens the dashboard (stored with the settings, up to 30). With an authorization gate, viewers can use views but not change them.
 
+## Open Trace
+
+Laravel Rust already traces workflows with OpenTelemetry and tags each span with `workflow.run` and `workflow.name`. Enable the framework's `opentelemetry` feature and set `OTEL_EXPORTER_OTLP_ENDPOINT`, then put your tracing tool's search URL under **Trace link** in Settings. Every run gets an **Open trace** button. For Jaeger:
+
+```text
+https://jaeger.example.com/search?service=my-app&tags=%7B%22workflow.run%22%3A%22{run_id}%22%7D
+```
+
+Placeholders: `{run_id}`, `{workflow}`, and `{from_ms}` / `{to_ms}` (a minute either side of the run, in Unix milliseconds). The link searches by tag because each advance of a run is its own trace.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

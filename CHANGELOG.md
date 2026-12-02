@@ -7,6 +7,7 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 ## [Unreleased]
 
 ### Added
+- **Open trace** link on a run, from a URL template in Settings (`{run_id}`, `{workflow}`, `{from_ms}`, `{to_ms}`). `Settings` gains `trace_url`.
 - Search terms in the Runs search box (`status:`, `workflow:` with `*`, `after:`, `before:`, `id:`, and `name:value` attributes) and shared saved views. `HistoryQuery` gains `attributes` and `Settings` gains `views`.
 - Payload view on the run page: input, logged context, output and step results, masked and operator-only. Off until you turn on **Show payloads** in Settings. Hidden context is never read. `Settings` gains `show_payloads` and `mask` (breaking for struct literals without `..Default::default()`).
 - **Queues** page: ready, delayed, running and failed job counts per queue, live workers (reported from a framework tick inside `queue:work`), and a "no worker" or "backlog" diagnosis, also shown in the overdue banner. Run `migrate` for the workers table; with manual wiring, register `workers::beat`.

@@ -1151,3 +1151,34 @@ async fn views_are_saved_listed_replaced_deleted_and_survive_a_settings_save() {
     page.actor = Actor::viewer("v@example.com");
     assert!(!p.handle(page).await.body.contains("Save view"));
 }
+
+#[tokio::test]
+async fn a_trace_link_appears_once_a_safe_template_is_saved() {
+    let (p, _) = writable();
+    let run = || get("/runs/aaaaaaaa-1", "127.0.0.1");
+    assert!(!p.handle(run()).await.body.contains("Open trace"));
+    let save = |url: &str| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        req.form.insert("trace_url".into(), url.into());
+        req
+    };
+    let refused = p.handle(save("javascript:alert(1)")).await.body;
+    assert!(refused.contains("must start with http"), "{refused}");
+    assert!(p.settings().trace_url.is_empty());
+    p.handle(save("https://t.example/?id={run_id}&q=\"<x>"))
+        .await;
+    let body = p.handle(run()).await.body;
+    assert!(body.contains("Open trace") && body.contains("rel=\"noopener noreferrer\""));
+    assert!(
+        body.contains("id=aaaaaaaa-1") && !body.contains("\"<x>"),
+        "{body}"
+    );
+    // A save that doesn't carry the field keeps it.
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert!(!p.settings().trace_url.is_empty());
+    // Read-only mode still offers the link.
+    let locked = panel();
+    locked.handle(save("https://t.example/{run_id}")).await;
+    assert!(locked.handle(run()).await.body.contains("Open trace"));
+}

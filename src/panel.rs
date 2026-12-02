@@ -23,6 +23,7 @@ use crate::source::{
     AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
 };
 use crate::timeline;
+use crate::trace;
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
@@ -873,6 +874,7 @@ impl Panel {
                     }
                 };
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
+                let trace = trace::link(&settings.trace_url, &run, Timestamp::now());
                 let lost_query = if run.status == "running" {
                     vec![run.id.clone()]
                 } else {
@@ -887,7 +889,7 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, payload, trace, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
@@ -898,6 +900,7 @@ impl Panel {
                         base => self.base(), page => "runs", run => row.run,
                         archived_steps => row.archived_steps, note, read_only => true, lost => false,
                         payload => (),
+                        trace => trace::link(&settings.trace_url, &row.run, Timestamp::now()),
                     },
                 ),
                 Ok(None) => Resp::text(404, "Not Found"),
@@ -1029,7 +1032,16 @@ impl Panel {
             Ok(alerts) => alerts,
             Err(e) => return self.settings_page(req, current, Some((&e, true))),
         };
+        // Like the alert fields: a post without the field keeps the saved value.
+        let trace_url = req
+            .form
+            .get("trace_url")
+            .map_or_else(|| current.trace_url.clone(), |url| url.trim().to_owned());
+        if let Err(e) = trace::check(&trace_url) {
+            return self.settings_page(req, current, Some((&e, true)));
+        }
         let next = Settings {
+            trace_url,
             enabled: req.form.contains_key("enabled"),
             read_only: req.form.contains_key("read_only"),
             prometheus: req.form.contains_key("prometheus"),

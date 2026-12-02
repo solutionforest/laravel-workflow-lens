@@ -143,6 +143,8 @@ pub struct Settings {
     pub show_payloads: bool,
     /// Extra key patterns to mask, on top of [`crate::payload::ALWAYS_MASKED`].
     pub mask: Vec<String>,
+    /// URL template of the "Open trace" link on a run, empty for none. See [`crate::trace`].
+    pub trace_url: String,
     /// Saved run filters, edited from the Runs page.
     pub views: Vec<SavedView>,
     /// Alert channels, thresholds and cooldown.
@@ -159,6 +161,7 @@ impl Default for Settings {
             prometheus: false,
             show_payloads: false,
             mask: Vec::new(),
+            trace_url: String::new(),
             views: Vec::new(),
             alerts: AlertSettings::default(),
             rules: vec![
