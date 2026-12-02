@@ -107,13 +107,24 @@ button.danger { color: var(--err) } button.danger:hover { border-color: var(--er
 .notice.err { border-left-color: var(--accent); color: var(--err) }
 .notice.ok { border-left-color: #10b981 }
 
-/* Run timeline: numbered rows like the laravel.com feature lists. */
-.step { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--line) }
+/* Run timeline: numbered rows like the laravel.com feature lists.
+   A fixed status column keeps every track the same width, so bars share one time axis. */
+.section-head { margin-bottom: 16px }
+.section-head h2 { margin: 0 }
+.axis { display: inline-flex; align-items: center; gap: 8px; font: 12px/1 var(--mono); color: var(--faint) }
+.step { display: grid; grid-template-columns: 36px minmax(0, 1fr) 112px; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--line) }
 .step:last-child { border-bottom: 0 }
 .step .n { font: 500 12px/1.9 var(--mono); color: var(--faint) }
 .step .name { font-weight: 500 }
 .step .meta { font: 12px/1.9 var(--mono); color: var(--faint); margin-left: 8px }
-.step .pill { align-self: start }
+.step .pill { align-self: start; justify-self: end }
+.panel .empty:not(:last-child) { border-bottom: 1px solid var(--line) }
+.track { height: 6px; background: var(--line); margin: 8px 0 2px; overflow: hidden }
+.track i { display: block; height: 100%; background: #a3a3a3 }
+.s-completed .track i { background: #10b981 } .s-failed .track i { background: var(--accent) } .s-pending.active .track i { background: #f59e0b }
+.step.active { box-shadow: inset 3px 0 0 #f59e0b }
+.state { font-size: 13px; margin-top: 6px }
+.step.upcoming { color: var(--faint) }
 pre { font: 12px/1.6 var(--mono); background: var(--soft); border: 1px solid var(--line); padding: 10px 12px; overflow: auto; max-height: 220px; margin: 10px 0 0 }
 .resume { padding: 20px }
 .resume p { margin: 0 0 14px }
@@ -137,16 +148,3 @@ pre { font: 12px/1.6 var(--mono); background: var(--soft); border: 1px solid var
   .head { padding: 36px var(--px) 28px }
   th, td { padding: 12px 14px }
 }
-
-/* Run timeline */
-.axis { font: 12px/1 var(--mono); color: var(--faint) }
-.live { color: var(--accent); text-transform: uppercase; letter-spacing: .08em }
-.track { height: 6px; background: var(--line); margin: 8px 0 2px; overflow: hidden }
-.track i { display: block; height: 100%; background: #a3a3a3 }
-.s-completed .track i { background: #10b981 } .s-failed .track i { background: var(--accent) } .s-pending.active .track i { background: #f59e0b }
-.step.active { box-shadow: inset 3px 0 0 #f59e0b }
-.state { font-size: 13px; margin-top: 6px }
-.step.upcoming { color: var(--faint) }
-/* A fixed status column keeps every track the same width, so bars share one time axis. */
-.step { grid-template-columns: 36px minmax(0, 1fr) 112px }
-.step > .pill { justify-self: end }

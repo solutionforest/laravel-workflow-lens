@@ -23,8 +23,8 @@
 {% else %}{% for token in run.waiting_for %}<section class="section"><h2>Waiting for input</h2><form class="panel resume" hx-post="{{ base }}/runs/{{ run.id }}/resume" hx-target="body" hx-confirm="Resume the wait?">
 <input type="hidden" name="token" value="{{ token }}"><p>This run is paused until <code>{{ token }}</code> gets a value.</p>
 <div class="row"><input name="value" placeholder="JSON value, e.g. true" size="28"><button class="primary">Resume</button></div></form></section>{% endfor %}{% endif %}
-<section class="section"><div class="row spread"><h2>Timeline <span class="count">{{ timeline.bars|length }}</span></h2>
-<span class="axis">{% if timeline.live %}<span class="live">Live</span> · {% endif %}0 – {{ timeline.span }}</span></div><div class="panel">
+<section class="section"><div class="row spread section-head"><h2>Timeline <span class="count">{{ timeline.bars|length }}</span></h2>
+<span class="axis">{% if timeline.live %}<span class="live">Live</span><span>·</span>{% endif %}<span>0 – {{ timeline.span }}</span></span></div><div class="panel">
 {% for s in timeline.bars %}<div class="step s-{{ s.status }}{% if s.active %} active{% endif %}"><span class="n">{{ "%02d"|format(loop.index) }}</span><div><span class="name">{{ s.name }}</span><span class="meta">{{ s.kind }}{% if s.tries %} · {{ s.tries }} {{ "try" if s.tries == 1 else "tries" }}{% endif %} · {{ s.duration }}{% if s.timed_out %} · timed out{% endif %}</span>
 <div class="track"><i style="margin-left:{{ s.offset }}%;width:{{ s.width }}%"></i></div>
 {% if s.state %}<div class="state">{{ s.state }}</div>{% endif %}
@@ -32,7 +32,7 @@
 {% else %}<div class="empty">No steps recorded yet.</div>{% endfor %}
 {% if timeline.path %}{% for u in timeline.path.upcoming %}<div class="step upcoming"><span class="n">{{ "%02d"|format(timeline.bars|length + loop.index) }}</span><div><span class="name">{{ u.name }}</span><span class="meta">{{ u.kind }}</span></div><span class="pill">{% if timeline.live %}expected{% else %}not run{% endif %}</span></div>{% endfor %}{% endif %}
 </div>
-{% if timeline.path %}<p class="muted">Greyed entries come from the latest completed run of this workflow. A run that branches differently may not follow them.</p>{% endif %}
+{% if timeline.path and timeline.path.upcoming %}<p class="muted">Greyed entries come from the latest completed run of this workflow. A run that branches differently may not follow them.</p>{% endif %}
 </section>
 {% endif %}
 </div>

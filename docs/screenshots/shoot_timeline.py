@@ -55,16 +55,19 @@ with sync_playwright() as p:
 
     failed = open_run("failed", "SMTP timeout")
     shot("11-timeline-failed")
-    open("mail-is-back", "w").close()
-    page.click("button:has-text('Retry')")
-    page.wait_for_selector("text=retry: done")
-    artisan("workflow:recover")
-    work()
-    time.sleep(2)
-    work()
-    page.goto(failed)
-    assert "completed" in page.inner_text("h1").lower(), "retried run did not complete"
-    shot("12-timeline-after-retry")
-    print("errors:", errors)
-    browser.close()
-os.remove("mail-is-back")
+    try:
+        open("mail-is-back", "w").close()
+        page.click("button:has-text('Retry')")
+        page.wait_for_selector("text=retry: done")
+        artisan("workflow:recover")
+        work()
+        time.sleep(2)
+        work()
+        page.goto(failed)
+        assert "completed" in page.inner_text("h1").lower(), "retried run did not complete"
+        shot("12-timeline-after-retry")
+        print("errors:", errors)
+    finally:
+        browser.close()
+        if os.path.exists("mail-is-back"):
+            os.remove("mail-is-back")

@@ -58,14 +58,21 @@ pub fn build(
     let live = is_live(&run.status);
     let parse = |text: &Option<String>| text.as_deref().and_then(|t| t.parse::<Timestamp>().ok());
     let start = run.created_at.parse::<Timestamp>().unwrap_or(now);
+    let latest_step = steps
+        .iter()
+        .filter_map(|s| parse(&s.finished_at).or_else(|| parse(&s.started_at)))
+        .max();
     let end = if live {
-        now
+        latest_step.map_or(now, |t| now.max(t))
     } else {
-        parse(&run.finished_at).unwrap_or(now)
+        let finished = parse(&run.finished_at).or(latest_step).unwrap_or(now);
+        latest_step.map_or(finished, |t| finished.max(t))
     };
     let total = (end - start).as_millis().max(1) as f64;
 
-    let path = reference.map(|reference| compare(&steps, reference));
+    let path = reference
+        .filter(|reference| !reference.is_empty())
+        .map(|reference| compare(&steps, reference));
     let bars = steps
         .into_iter()
         .map(|step| {
@@ -101,21 +108,35 @@ fn round(value: f64) -> f64 {
 fn state(step: &StepRow, since: Timestamp, wake: Option<Timestamp>, now: Timestamp) -> String {
     let waited = human((now - since).as_millis() as i64);
     let until = wake.map(|wake| (wake - now).as_millis() as i64);
-    let due = |verb: &str| match until {
-        Some(ms) if ms > 0 => format!("{verb} in {}", human(ms)),
-        _ => format!("{verb} is due"),
-    };
     match step.kind.as_str() {
-        "sleep" => format!("Sleeping · {}", due("wakes")),
-        "wait" | "inbox" => {
-            let timeout = until.map_or(String::new(), |_| format!(" · {}", due("times out")));
-            format!("Waiting for a value for {waited}{timeout}")
-        }
-        _ if wake.is_some() => format!(
-            "Attempt {} failed · {}",
-            step.tries,
-            due(&format!("attempt {}", step.tries + 1))
-        ),
+        "sleep" => match until {
+            Some(ms) if ms > 0 => format!("Sleeping · wakes in {}", human(ms)),
+            Some(_) => "Sleeping · wake is due".into(),
+            None => format!("Sleeping for {waited}"),
+        },
+        "wait" | "inbox" => match until {
+            Some(ms) if ms > 0 => {
+                format!(
+                    "Waiting for a value for {waited} · times out in {}",
+                    human(ms)
+                )
+            }
+            Some(_) => format!("Waiting for a value for {waited} · timeout is due"),
+            None => format!("Waiting for a value for {waited}"),
+        },
+        _ if until.is_some() => match until {
+            Some(ms) if ms > 0 => format!(
+                "Attempt {} failed · attempt {} in {}",
+                step.tries,
+                step.tries + 1,
+                human(ms)
+            ),
+            _ => format!(
+                "Attempt {} failed · attempt {} is due",
+                step.tries,
+                step.tries + 1
+            ),
+        },
         _ => format!("In progress for {waited}"),
     }
 }
@@ -323,6 +344,59 @@ mod tests {
             .map(|u| u.name)
             .collect();
         assert_eq!(names, ["sleep 1", "part 2"]);
+    }
+
+    #[test]
+    fn overdue_and_timeless_unfinished_states_read_naturally() {
+        let mut due_sleep = step("sleep", "sleep 1", "pending", 0, None);
+        due_sleep.wake_at = Some(at(90));
+        let no_wake_sleep = step("sleep", "sleep 2", "pending", 40, None);
+        let mut due_wait = step("wait", "approve", "pending", 40, None);
+        due_wait.wake_at = Some(at(100));
+        let mut timed_wait = step("wait", "confirm", "pending", 40, None);
+        timed_wait.wake_at = Some(at(160));
+        let mut due_retry = step("step", "charge", "pending", 50, None);
+        due_retry.tries = 2;
+        due_retry.wake_at = Some(at(95));
+
+        let t = build(
+            &run("waiting", None),
+            vec![due_sleep, no_wake_sleep, due_wait, timed_wait, due_retry],
+            None,
+            now(100),
+        );
+        let states: Vec<_> = t.bars.iter().map(|b| b.state.clone().unwrap()).collect();
+        assert_eq!(states[0], "Sleeping · wake is due");
+        assert_eq!(states[1], "Sleeping for 1m 00s");
+        assert_eq!(states[2], "Waiting for a value for 1m 00s · timeout is due");
+        assert_eq!(
+            states[3],
+            "Waiting for a value for 1m 00s · times out in 1m 00s"
+        );
+        assert_eq!(states[4], "Attempt 2 failed · attempt 3 is due");
+    }
+
+    #[test]
+    fn empty_reference_produces_no_expected_path() {
+        let t = build(
+            &run("failed", Some(5)),
+            vec![step("step", "a", "failed", 0, Some(5))],
+            Some(&[]),
+            now(100),
+        );
+        assert!(t.path.is_none());
+    }
+
+    #[test]
+    fn finished_run_without_finished_at_uses_latest_step_time() {
+        let t = build(
+            &run("failed", None),
+            vec![step("step", "a", "failed", 0, Some(4))],
+            None,
+            now(500),
+        );
+        assert_eq!(t.span, "4.0s");
+        assert_eq!(t.bars[0].width, 100.0);
     }
 
     #[test]

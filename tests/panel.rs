@@ -466,4 +466,6 @@ async fn run_page_draws_the_timeline_and_refreshes_only_unfinished_runs() {
 async fn failed_run_is_compared_with_the_latest_completed_run() {
     let r = panel().handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await;
     assert!(r.body.contains("Expected path"), "{}", r.body);
+    // The fake completed run has the same single step, so there are no greyed upcoming entries.
+    assert!(!r.body.contains("Greyed entries"), "{}", r.body);
 }
