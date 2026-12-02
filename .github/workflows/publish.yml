@@ -1,0 +1,74 @@
+name: Publish to crates.io
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crates-io-publish
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  publish:
+    name: publish workflow-lens to crates.io
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify CARGO_TOKEN secret is configured
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::CARGO_TOKEN repository secret is missing or empty."
+            exit 1
+          fi
+
+      - name: Read crate version and verify tag match
+        id: meta
+        run: |
+          VERSION=$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${VERSION}."
+            exit 1
+          fi
+          echo "Publishing workflow-lens v${VERSION}"
+
+      - name: Run fmt, clippy, rustdoc, and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --features sqlite
+          cargo doc --no-deps --features sqlite
+          cargo test --features sqlite
+          cargo test --no-default-features
+
+      - name: Dry-run package check
+        run: cargo publish --dry-run --features sqlite
+
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_TOKEN }}
+        run: cargo publish --features sqlite
+
+      - name: Write publish summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Published \`workflow-lens\` v${{ steps.meta.outputs.version }}
+
+          - **crates.io:** https://crates.io/crates/workflow-lens/${{ steps.meta.outputs.version }}
+          - **docs.rs:** https://docs.rs/workflow-lens/${{ steps.meta.outputs.version }}
+          EOF

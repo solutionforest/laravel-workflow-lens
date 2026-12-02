@@ -1,23 +1,23 @@
 <p align="center">
-  <a href="https://solutionforest.github.io/workflow-lens/">
-    <img src="https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/cover.png" alt="Workflow Lens — Durable Workflow Dashboard for Laravel Rust" width="100%">
+  <a href="https://solutionforest.github.io/laravel-workflow-lens/">
+    <img src="https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/cover.png" alt="Workflow Lens — Durable Workflow Dashboard for Laravel Rust" width="100%">
   </a>
 </p>
 
 <p align="center">
   <a href="https://crates.io/crates/workflow-lens"><img src="https://img.shields.io/crates/v/workflow-lens.svg" alt="Crates.io"></a>
   <a href="https://docs.rs/workflow-lens"><img src="https://docs.rs/workflow-lens/badge.svg" alt="docs.rs"></a>
-  <a href="https://github.com/solutionforest/workflow-lens/actions/workflows/ci.yml"><img src="https://github.com/solutionforest/workflow-lens/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/solutionforest/workflow-lens/actions/workflows/laravel-rust-compat.yml"><img src="https://github.com/solutionforest/workflow-lens/actions/workflows/laravel-rust-compat.yml/badge.svg" alt="Laravel Rust Compatibility"></a>
+  <a href="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/ci.yml"><img src="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/laravel-rust-compat.yml"><img src="https://github.com/solutionforest/laravel-workflow-lens/actions/workflows/laravel-rust-compat.yml/badge.svg" alt="Laravel Rust Compatibility"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+"></a>
-  <a href="https://github.com/solutionforest/workflow-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://github.com/solutionforest/laravel-workflow-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
 </p>
 
 <p align="center">
-  <a href="https://solutionforest.github.io/workflow-lens/"><strong>Documentation</strong></a> ·
-  <a href="https://solutionforest.github.io/workflow-lens/#how-it-works">Interactive 3D Flowchart</a> ·
-  <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo">Laravel Cloud Demo</a> ·
-  <a href="https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="https://solutionforest.github.io/laravel-workflow-lens/"><strong>Documentation</strong></a> ·
+  <a href="https://solutionforest.github.io/laravel-workflow-lens/#how-it-works">Interactive 3D Flowchart</a> ·
+  <a href="https://github.com/solutionforest/laravel-workflow-lens/tree/main/examples/cloud-demo">Laravel Cloud Demo</a> ·
+  <a href="https://github.com/solutionforest/laravel-workflow-lens/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
 ---
@@ -26,7 +26,7 @@
 
 Laravel Rust durable workflows let you write long-running processes — onboarding drips, checkout retries, human approvals, billing pipelines — as plain `async` Rust functions that survive restarts, deploys, and multi-day pauses. **Workflow Lens** plugs in as a single service provider and gives you `/workflows` to inspect Gantt step timelines, sleeping/waiting runs, grouped failures, pure-SVG trends, Slack/email alerts, and Prometheus metrics — with zero frontend build step.
 
-> New to durable workflows? Walk through our interactive **[3D Flowchart Explainer](https://solutionforest.github.io/workflow-lens/#how-it-works)** on the documentation site.
+> New to durable workflows? Walk through our interactive **[3D Flowchart Explainer](https://solutionforest.github.io/laravel-workflow-lens/#how-it-works)** on the documentation site.
 
 ---
 
@@ -72,27 +72,27 @@ Run migrations, start your worker and scheduler, and open **`/workflows`** (rest
 ./app schedule:work
 ```
 
-See the **[Full Documentation](https://solutionforest.github.io/workflow-lens/)** for custom paths, reverse proxy setup (`trust_proxies`), IP rules, Slack/email alerts, Prometheus scraping, and manual wiring.
+See the **[Full Documentation](https://solutionforest.github.io/laravel-workflow-lens/)** for custom paths, reverse proxy setup (`trust_proxies`), IP rules, Slack/email alerts, Prometheus scraping, and manual wiring.
 
 ---
 
 ## Preview
 
-![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/1-dashboard.png)
+![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)
 
-![Run Timeline & Expected Path](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/11-timeline-failed.png)
+![Run Timeline & Expected Path](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/11-timeline-failed.png)
 
-> See all screens (Paused Board, Failure Grouping, SVG Metrics, and Settings) in the **[Documentation](https://solutionforest.github.io/workflow-lens/)**.
+> See all screens (Paused Board, Failure Grouping, SVG Metrics, and Settings) in the **[Documentation](https://solutionforest.github.io/laravel-workflow-lens/)**.
 
 ---
 
 ## Interactive Demos
 
-- **[`examples/cloud-demo`](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo)** — Security-hardened **Laravel Cloud** demo with one-click workflow triggers, a live **3D Three.js flowchart**, and immutable `ReadOnlySettings`.
-- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Local writable playground for testing retries, cancellations, resumes, and bulk recovery.
+- **[`examples/cloud-demo`](https://github.com/solutionforest/laravel-workflow-lens/tree/main/examples/cloud-demo)** — Security-hardened **Laravel Cloud** demo with one-click workflow triggers, a live **3D Three.js flowchart**, and immutable `ReadOnlySettings`.
+- **[`examples/app`](https://github.com/solutionforest/laravel-workflow-lens/tree/main/examples/app)** — Local writable playground for testing retries, cancellations, resumes, and bulk recovery.
 
 ---
 
 ## License
 
-Workflow Lens is open-source software licensed under the [MIT license](https://github.com/solutionforest/workflow-lens/blob/main/LICENSE). Embedded Instrument Sans and IBM Plex Mono fonts are licensed under the SIL Open Font License 1.1.
+Workflow Lens is open-source software licensed under the [MIT license](https://github.com/solutionforest/laravel-workflow-lens/blob/main/LICENSE). Embedded Instrument Sans and IBM Plex Mono fonts are licensed under the SIL Open Font License 1.1.

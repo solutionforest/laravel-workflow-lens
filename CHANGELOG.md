@@ -6,6 +6,17 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-02
+
+### Added
+- Automated crates.io publishing workflow (`.github/workflows/publish.yml`) triggered on `v*` tag pushes or manual dispatch using `secrets.CARGO_TOKEN`.
+- Interactive Three.js 3D durable-workflow explainer on the GitHub Pages documentation site (`#how-it-works`) and responsive mobile layout fixes.
+- 3-hour scheduled `laravel-rust` compatibility check workflow (`.github/workflows/laravel-rust-compat.yml`).
+- README cover banner (`docs/cover.png`), 1280×640 GitHub Social Preview (`docs/social-preview.png`), badges, and `laravel-rust` compatibility matrix.
+
+### Changed
+- Renamed the GitHub repository to `solutionforest/laravel-workflow-lens` and updated all repository, Pages, badge, and raw asset URLs.
+
 ## [0.2.2] - 2026-12-02
 
 ### Added
@@ -50,8 +61,9 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.2...HEAD
-[0.2.2]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/solutionforest/workflow-lens/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/solutionforest/workflow-lens/releases/tag/v0.1.0
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/solutionforest/laravel-workflow-lens/releases/tag/v0.1.0

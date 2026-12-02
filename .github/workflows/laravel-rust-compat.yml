@@ -33,7 +33,7 @@ jobs:
         id: version
         run: |
           PINNED=$(grep -E '^laravel-rust\s*=' Cargo.toml | sed -E 's/.*version\s*=\s*"([^"]+)".*/\1/')
-          LATEST=$(curl -fsSL -A "workflow-lens-compat-check (https://github.com/solutionforest/workflow-lens)" \
+          LATEST=$(curl -fsSL -A "workflow-lens-compat-check (https://github.com/solutionforest/laravel-workflow-lens)" \
             https://crates.io/api/v1/crates/laravel-rust \
             | python3 -c 'import json,sys; d=json.load(sys.stdin)["crate"]; print(d.get("max_stable_version") or d["newest_version"])')
           echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
