@@ -1386,3 +1386,39 @@ async fn the_run_page_draws_a_flow_chart_with_escaped_names() {
     assert!(live.find("id=\"run\"") < live.find("<h2>Flow</h2>"));
     assert!(live.contains("Not finished"));
 }
+
+#[tokio::test]
+async fn alert_channels_and_workflow_rules_are_checked_before_saving() {
+    let (p, _) = writable();
+    let save = |fields: &[(&str, &str)]| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        for (k, v) in fields {
+            req.form.insert((*k).into(), (*v).into());
+        }
+        req
+    };
+    for (field, value, why) in [
+        ("webhook_url", "http://internal/", "https://"),
+        ("pagerduty_key", "short", "32 letters"),
+        ("workflow_rules", "order p95=soon", "line 1"),
+    ] {
+        let body = p.handle(save(&[(field, value)])).await.body;
+        assert!(body.contains(why), "{field}: {body}");
+    }
+    assert_eq!(p.settings().alerts, AlertSettings::default());
+    let key = "0123456789abcdef0123456789abcdef";
+    p.handle(save(&[
+        ("webhook_url", "https://hooks.example/x"),
+        ("pagerduty_key", key),
+        ("workflow_rules", "order.* failure_rate=5"),
+    ]))
+    .await;
+    assert_eq!(p.settings().alerts.pagerduty_key, key);
+    // A save without these fields keeps them.
+    p.handle(save(&[("failure_rate_percent", "20")])).await;
+    assert_eq!(p.settings().alerts.webhook_url, "https://hooks.example/x");
+    assert_eq!(p.settings().alerts.workflow_rules, "order.* failure_rate=5");
+    // Secrets are masked inputs.
+    let page = p.handle(get("/settings", "127.0.0.1")).await.body;
+    assert!(page.contains("type=\"password\" autocomplete=\"off\" name=\"pagerduty_key\""));
+}

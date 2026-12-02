@@ -24,6 +24,7 @@ use crate::settings::SettingsStore;
 use crate::source::{
     BulkRequest, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
 };
+use crate::thresholds;
 use crate::timeline;
 use crate::trace;
 
@@ -1275,6 +1276,30 @@ fn valid_email(address: &str) -> bool {
         && !domain.ends_with('.')
 }
 
+/// The webhook, `PagerDuty` key and workflow rules; a field the form didn't send keeps its value.
+fn parse_channels(
+    form: &BTreeMap<String, String>,
+    current: &AlertSettings,
+) -> Result<(String, String, String), String> {
+    let field = |key: &str, saved: &str| {
+        form.get(key)
+            .map_or_else(|| saved.to_owned(), |v| v.trim().to_owned())
+    };
+    let webhook = field("webhook_url", &current.webhook_url);
+    if !webhook.is_empty()
+        && (!webhook.starts_with("https://") || webhook.chars().any(char::is_whitespace))
+    {
+        return Err("Webhook must be an https:// URL.".into());
+    }
+    let key = field("pagerduty_key", &current.pagerduty_key);
+    if !key.is_empty() && (key.len() != 32 || !key.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return Err("A PagerDuty routing key is 32 letters and digits.".into());
+    }
+    let rules = field("workflow_rules", &current.workflow_rules);
+    thresholds::parse(&rules)?;
+    Ok((webhook, key, rules))
+}
+
 fn parse_alerts(
     form: &BTreeMap<String, String>,
     current: &AlertSettings,
@@ -1283,6 +1308,9 @@ fn parse_alerts(
     let submitted = form.contains_key("alerts_enabled")
         || form.contains_key("slack_webhook")
         || form.contains_key("mail_to")
+        || form.contains_key("webhook_url")
+        || form.contains_key("pagerduty_key")
+        || form.contains_key("workflow_rules")
         || form.contains_key("failure_rate_percent");
     if !submitted {
         return Ok(current.clone());
@@ -1331,7 +1359,11 @@ fn parse_alerts(
         10_080,
     )?;
     let cooldown_minutes = parse_u32("cooldown_minutes", current.cooldown_minutes, 10_080)?;
+    let (webhook_url, pagerduty_key, workflow_rules) = parse_channels(form, current)?;
     Ok(AlertSettings {
+        webhook_url,
+        pagerduty_key,
+        workflow_rules,
         enabled: form.contains_key("alerts_enabled"),
         slack_webhook,
         mail_to,

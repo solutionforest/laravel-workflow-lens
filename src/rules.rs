@@ -80,6 +80,12 @@ pub struct AlertSettings {
     pub slack_webhook: String,
     /// Comma-separated email recipients, empty to disable.
     pub mail_to: String,
+    /// Any `https://` endpoint, sent a JSON body, empty to disable.
+    pub webhook_url: String,
+    /// `PagerDuty` Events API v2 routing key, empty to disable.
+    pub pagerduty_key: String,
+    /// Per-workflow limits, one per line. See [`crate::thresholds`].
+    pub workflow_rules: String,
     /// Alert when failed / finished reaches this percentage (1..=100).
     pub failure_rate_percent: u8,
     /// Minimum finished runs in the evaluation window before checking failure rate.
@@ -98,6 +104,9 @@ impl Default for AlertSettings {
             enabled: false,
             slack_webhook: String::new(),
             mail_to: String::new(),
+            webhook_url: String::new(),
+            pagerduty_key: String::new(),
+            workflow_rules: String::new(),
             failure_rate_percent: 20,
             min_runs: 5,
             overdue_threshold: 1,

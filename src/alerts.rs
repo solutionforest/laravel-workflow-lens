@@ -5,7 +5,12 @@ use std::collections::BTreeMap;
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::query::workflow_matches;
 use crate::rules::AlertSettings;
+use crate::thresholds::{self, Threshold, WorkflowFigure};
+
+/// Most per-workflow alerts one check raises, so a bad hour is not a flood.
+const MAX_WORKFLOW_ALERTS: usize = 20;
 
 /// One notification to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +34,8 @@ pub struct Snapshot {
     pub overdue_runs: usize,
     /// When `workflow:recover` last reported success, if it ever did.
     pub last_recover: Option<Timestamp>,
+    /// How each workflow did in the window, for the per-workflow rules.
+    pub workflows: Vec<WorkflowFigure>,
 }
 
 /// Evaluate alert rules against `snapshot`, suppressing keys still inside their cooldown window.
@@ -100,6 +107,61 @@ pub fn evaluate(
         }
     }
 
+    // Rules are checked when saved; a hand-edited file with a mistake raises none.
+    let rules = thresholds::parse(&settings.workflow_rules).unwrap_or_default();
+    alerts.extend(
+        snapshot
+            .workflows
+            .iter()
+            .flat_map(|figure| workflow_alerts(figure, &rules, settings.min_runs))
+            .filter(|alert| !cooling(&alert.key))
+            .take(MAX_WORKFLOW_ALERTS),
+    );
+
+    alerts
+}
+
+/// The first rule whose pattern matches decides for a workflow.
+fn workflow_alerts(figure: &WorkflowFigure, rules: &[Threshold], min_runs: u32) -> Vec<Alert> {
+    let mut alerts = Vec::new();
+    let Some(rule) = rules
+        .iter()
+        .find(|rule| workflow_matches(&rule.pattern, &figure.workflow))
+    else {
+        return alerts;
+    };
+    if figure.finished < u64::from(min_runs.max(1)) {
+        return alerts;
+    }
+    let name = &figure.workflow;
+    // The cooldown key must fit its column.
+    let short: String = name.chars().take(150).collect();
+    if let Some(limit) = rule.failure_rate
+        && figure.failed * 100 >= figure.finished * u64::from(limit)
+    {
+        alerts.push(Alert {
+            key: format!("wf:{short}:failure_rate"),
+            title: format!("{name}: failure rate over {limit}%"),
+            body: format!(
+                "{} of {} finished runs of {name} failed in the last hour.",
+                figure.failed, figure.finished
+            ),
+        });
+    }
+    if let Some(limit) = rule.p95_ms
+        && figure.p95_ms >= limit
+    {
+        let human = |ms: u64| crate::timeline::human(i64::try_from(ms).unwrap_or(i64::MAX));
+        alerts.push(Alert {
+            key: format!("wf:{short}:p95"),
+            title: format!("{name}: slow, p95 {}", human(figure.p95_ms)),
+            body: format!(
+                "95% of {name} runs in the last hour finished within {}; the limit is {}.",
+                human(figure.p95_ms),
+                human(limit)
+            ),
+        });
+    }
     alerts
 }
 
@@ -110,19 +172,20 @@ pub use delivery::{check, check_with, tick};
 mod delivery {
     use std::collections::BTreeMap;
 
-    use jiff::Timestamp;
+    use jiff::{SignedDuration, Timestamp};
     use laravel::db::{self, col};
     use laravel::http::client;
     use laravel::mail::{self, Mailable, Message};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Alert, Snapshot, evaluate};
+    use super::{Alert, Snapshot, WorkflowFigure, evaluate};
     use crate::laravel::{DbSource, active_settings};
     use crate::metrics;
     use crate::rules::AlertSettings;
     use crate::source::Source;
 
     const ALERTS_TABLE: &str = "workflow_lens_alerts";
+    const PAGERDUTY: &str = "https://events.pagerduty.com/v2/enqueue";
 
     pub(super) struct AlertMail {
         subject: String,
@@ -214,7 +277,43 @@ mod delivery {
             failed_runs,
             overdue_runs,
             last_recover,
+            workflows: figures().await?,
         })
+    }
+
+    /// Per workflow, over the newest 10,000 runs that finished in the last hour.
+    async fn figures() -> laravel::Result<Vec<WorkflowFigure>> {
+        let since = Timestamp::now() - SignedDuration::from_hours(1);
+        let rows: Vec<(String, String, Timestamp, Timestamp)> =
+            db::table(crate::laravel::runs_table())
+                .select(["workflow", "status", "created_at", "finished_at"])
+                .filter(col("finished_at").ge(since))
+                .order_by(col("finished_at").desc())
+                .limit(10_000)
+                .get()
+                .await?;
+        let mut found = BTreeMap::<String, (u64, u64, Vec<u64>)>::new();
+        for (workflow, status, created, finished) in rows {
+            let entry = found.entry(workflow).or_default();
+            entry.0 += 1;
+            entry.1 += u64::from(status == "failed");
+            entry
+                .2
+                .push(u64::try_from((finished - created).as_millis()).unwrap_or(0));
+        }
+        Ok(found
+            .into_iter()
+            .map(|(workflow, (finished, failed, mut durations))| {
+                durations.sort_unstable();
+                let rank = durations.len() - durations.len() / 20 - 1;
+                WorkflowFigure {
+                    workflow,
+                    finished,
+                    failed,
+                    p95_ms: durations.get(rank).copied().unwrap_or(0),
+                }
+            })
+            .collect())
     }
 
     async fn alerts_table_installed() -> laravel::Result<bool> {
@@ -253,23 +352,57 @@ mod delivery {
         Ok(())
     }
 
+    /// The HTTP channels that are set up: their name, URL and body.
+    fn posts(alert: &Alert, settings: &AlertSettings) -> Vec<(&'static str, String, Value)> {
+        let mut posts = Vec::new();
+        let slack = settings.slack_webhook.trim();
+        if !slack.is_empty() {
+            let text = format!("[Workflow Lens] {}\n{}", alert.title, alert.body);
+            posts.push(("Slack webhook", slack.to_owned(), json!({ "text": text })));
+        }
+        let webhook = settings.webhook_url.trim();
+        if !webhook.is_empty() {
+            posts.push((
+                "Webhook",
+                webhook.to_owned(),
+                json!({
+                    "source": "workflow-lens",
+                    "key": alert.key,
+                    "title": alert.title,
+                    "body": alert.body,
+                }),
+            ));
+        }
+        let key = settings.pagerduty_key.trim();
+        if !key.is_empty() {
+            posts.push((
+                "PagerDuty",
+                PAGERDUTY.to_owned(),
+                json!({
+                    "routing_key": key,
+                    "event_action": "trigger",
+                    // PagerDuty groups repeats of one problem into one incident.
+                    "dedup_key": format!("workflow-lens:{}", alert.key),
+                    "payload": {
+                        "summary": format!("{}. {}", alert.title, alert.body),
+                        "source": "workflow-lens",
+                        "severity": "error",
+                    },
+                }),
+            ));
+        }
+        posts
+    }
+
     /// Whether any channel delivered, and what went wrong on the others.
     async fn send(alert: &Alert, settings: &AlertSettings) -> (bool, Vec<String>) {
         let (mut delivered, mut errors) = (false, Vec::new());
-        let webhook = settings.slack_webhook.trim();
-        if !webhook.is_empty() {
-            let text = format!("[Workflow Lens] {}\n{}", alert.title, alert.body);
-            let posted = client::post(webhook)
-                .json(json!({ "text": text }))
-                .send()
-                .await;
-            // The URL holds the webhook's secret, so errors name only the status.
-            match posted {
+        for (name, url, body) in posts(alert, settings) {
+            // A URL or key can hold a secret, so errors name only the channel and the status.
+            match client::post(url).json(body).send().await {
                 Ok(response) if response.successful() => delivered = true,
-                Ok(response) => {
-                    errors.push(format!("Slack webhook answered {}", response.status()));
-                }
-                Err(_) => errors.push("Slack webhook could not be reached".to_owned()),
+                Ok(response) => errors.push(format!("{name} answered {}", response.status())),
+                Err(_) => errors.push(format!("{name} could not be reached")),
             }
         }
         for recipient in settings
@@ -317,6 +450,7 @@ mod tests {
             failed_runs: 2, // 25%
             overdue_runs: 3,
             last_recover: Some(ts(10)),
+            ..Snapshot::default()
         };
         let now = ts(40); // heartbeat is 30m old
         let first = evaluate(&snap, &settings, &BTreeMap::new(), now);
@@ -341,11 +475,114 @@ mod tests {
             failed_runs: 2,
             overdue_runs: 5,
             last_recover: None,
+            ..Snapshot::default()
         };
         assert!(evaluate(&snap, &settings, &BTreeMap::new(), ts(100)).is_empty());
         settings.enabled = true;
         settings.overdue_threshold = 0; // disable overdue alert
         assert!(evaluate(&snap, &settings, &BTreeMap::new(), ts(100)).is_empty());
+    }
+
+    #[test]
+    fn the_first_matching_workflow_rule_decides_after_enough_runs() {
+        let settings = AlertSettings {
+            enabled: true,
+            failure_rate_percent: 0,
+            overdue_threshold: 0,
+            min_runs: 4,
+            workflow_rules: "order.vip failure_rate=1\norder.* failure_rate=50 p95=2s".into(),
+            ..AlertSettings::default()
+        };
+        let figure = |workflow: &str, finished, failed, p95_ms| WorkflowFigure {
+            workflow: workflow.into(),
+            finished,
+            failed,
+            p95_ms,
+        };
+        let snapshot = Snapshot {
+            workflows: vec![
+                figure("order.vip", 100, 1, 90_000),
+                figure("order.fulfil", 4, 2, 2_000),
+                figure("order.rare", 3, 3, 90_000),
+                figure("order.fine", 10, 4, 1_999),
+                figure("email.drip", 10, 10, 90_000),
+            ],
+            ..Snapshot::default()
+        };
+        let keys = |cooldowns: &BTreeMap<String, Timestamp>| -> Vec<String> {
+            evaluate(&snapshot, &settings, cooldowns, ts(100))
+                .into_iter()
+                .map(|a| a.key)
+                .collect()
+        };
+        assert_eq!(
+            keys(&BTreeMap::new()),
+            [
+                "wf:order.vip:failure_rate",
+                "wf:order.fulfil:failure_rate",
+                "wf:order.fulfil:p95"
+            ]
+        );
+        let cooling = BTreeMap::from([("wf:order.fulfil:p95".to_owned(), ts(99))]);
+        assert_eq!(keys(&cooling).len(), 2);
+    }
+
+    #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
+    #[tokio::test]
+    async fn webhook_and_pagerduty_carry_the_alert_and_never_leak_secrets() -> laravel::Result<()> {
+        use laravel::db;
+        use laravel::http::client;
+        use laravel::testing::RunsWorkflows;
+
+        let (builder, _guard) = crate::test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || {
+            crate::test_db::fresh().await?;
+            crate::metrics::migrate(&db::default_connection()?).await
+        })
+        .await?;
+        let _ = app.workflow(Boom).await;
+
+        app.scope(async || {
+            let http = client::fake().with("hooks.example/*", client::response().status(403));
+            let settings = AlertSettings {
+                enabled: true,
+                failure_rate_percent: 0,
+                min_runs: 1,
+                webhook_url: "https://hooks.example/SECRET".into(),
+                pagerduty_key: "0123456789abcdef0123456789abcdef".into(),
+                workflow_rules: "alerts.* failure_rate=50".into(),
+                ..AlertSettings::default()
+            };
+            let error = check_with(&settings).await.unwrap_err().to_string();
+            assert!(error.contains("Webhook answered 403"), "{error}");
+            assert!(
+                !error.contains("SECRET") && !error.contains("0123456789"),
+                "{error}"
+            );
+            let sent = http.recorded();
+            assert_eq!(sent.len(), 2);
+            let all = format!("{sent:?}");
+            assert!(all.contains("events.pagerduty.com"), "{all}");
+            // PagerDuty got it, so the cooldown holds.
+            assert!(check_with(&settings).await?.is_empty());
+            Ok(())
+        })
+        .await
+    }
+
+    #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
+    #[derive(laravel::queue::Queueable)]
+    struct Boom;
+
+    #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
+    #[laravel::workflow::workflow(name = "alerts.boom")]
+    impl Boom {
+        async fn handle(self, run: &laravel::workflow::Run) -> laravel::Result<()> {
+            run.step("boom", async { Err::<(), _>(laravel::Error::msg("down")) })
+                .tries(1)
+                .await
+        }
     }
 
     #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
@@ -389,6 +626,7 @@ mod tests {
                 overdue_threshold: 10,
                 heartbeat_max_age_minutes: 15,
                 cooldown_minutes: 30,
+                ..AlertSettings::default()
             };
             let sent = check_with(&settings).await?;
             assert_eq!(sent.len(), 1);
