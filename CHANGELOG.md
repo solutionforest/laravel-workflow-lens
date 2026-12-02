@@ -6,6 +6,8 @@ All notable changes to Workflow Lens are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
 ### Fixed
 - The page of an archived (pruned) run returned 500 because the template read a variable the page didn't pass. Templates now render in strict mode, so a missing variable is caught in tests.
 - The docs said to schedule `workflow_lens::metrics::snapshot`, which doesn't compile: the scheduler can't call a function that returns `Result<usize>`. The docs now point to `alerts::tick`. Every example in the API docs is compiled by `cargo test --doc`.
@@ -35,6 +37,7 @@ All notable changes to Workflow Lens are documented here. The format follows
 
 First release. It includes the Dashboard, Workflows, retained run history, the run timeline, the Paused board with overdue detection, the Failures and recovery center with an audit log, IP access rules and read-only mode. Tested against SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/solutionforest/workflow-lens/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/solutionforest/workflow-lens/releases/tag/v0.1.0
