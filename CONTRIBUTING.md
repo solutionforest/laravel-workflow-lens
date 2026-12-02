@@ -29,4 +29,4 @@ The lint policy lives under `[lints]` in `Cargo.toml`. If you need to suppress a
 
 1. Move **Unreleased** entries in `CHANGELOG.md` under the new version heading and bump `version` in `Cargo.toml`.
 2. Merge to `main`, push tag `vX.Y.Z`, and create a GitHub release from the changelog.
-3. Run `cargo publish --features sqlite` (the feature lets Cargo verify the standalone build; downstream apps choose their own database driver).
+3. Pushing the `vX.Y.Z` tag automatically runs `.github/workflows/publish.yml` (using the `CARGO_TOKEN` repository secret) to verify tests and publish `workflow-lens` to crates.io (`cargo publish --features sqlite`). You can also trigger it manually via **Actions → Publish to crates.io → Run workflow**.

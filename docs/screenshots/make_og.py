@@ -214,7 +214,7 @@ h1 em {{
       </div>
       <div class="top-tags">
         <span class="tag accent">Horizon-style UI</span>
-        <span class="tag">v0.2.2 · Laravel Rust 0.1.4</span>
+        <span class="tag">v0.2.3 · Laravel Rust 0.1.4</span>
       </div>
     </div>
     <div class="main">
@@ -258,7 +258,7 @@ h1 em {{
     </div>
     <div class="bottom">
       <span class="dbs">SQLite · PostgreSQL 16 · MySQL 8 · MariaDB 10.11</span>
-      <span>solutionforest/workflow-lens</span>
+      <span>solutionforest/laravel-workflow-lens</span>
     </div>
   </div>
 </body>
