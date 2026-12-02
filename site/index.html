@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflow Lens — Durable Workflow Dashboard for Laravel Rust</title>
+  <meta name="description" content="A Waterline-style observability and recovery dashboard for Laravel Rust (laravel-rust 0.1.4) durable workflows. Embedded MiniJinja + htmx UI with zero frontend build, Gantt step timelines, paused board, failure grouping, SVG metrics, Slack/email alerts, and Prometheus.">
+  <meta name="keywords" content="Laravel Rust, durable workflows, Workflow Lens, Rust dashboard, Waterline, Laravel Horizon, workflow observability, Prometheus, SQLite, PostgreSQL, MySQL, MariaDB">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://solutionforest.github.io/workflow-lens/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+
+  <!-- Open Graph / Social Share -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Workflow Lens">
+  <meta property="og:title" content="Workflow Lens — Durable Workflow Dashboard for Laravel Rust">
+  <meta property="og:description" content="Inspect run timelines, sleeping & waiting workflows, failure groups, worker lease recovery, 5-minute SVG metrics, Slack/email alerts, and Prometheus — with zero frontend build.">
+  <meta property="og:url" content="https://solutionforest.github.io/workflow-lens/">
+  <meta property="og:image" content="https://solutionforest.github.io/workflow-lens/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Workflow Lens dashboard for Laravel Rust durable workflows showing Gantt timeline and database matrix">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Workflow Lens — Durable Workflow Dashboard for Laravel Rust">
+  <meta name="twitter:description" content="Waterline-style observability, recovery, and metrics dashboard library for laravel-rust 0.1.4 durable workflows.">
+  <meta name="twitter:image" content="https://solutionforest.github.io/workflow-lens/og-image.png">
+  <meta name="twitter:image:alt" content="Workflow Lens dashboard for Laravel Rust durable workflows">
+
+  <!-- Fonts: Instrument Sans & IBM Plex Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+
+  <!-- Structured Data (JSON-LD) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Workflow Lens",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "softwareVersion": "0.1.0",
+    "description": "A Waterline-style dashboard crate for Laravel Rust durable workflows with Gantt step timelines, paused board, failure recovery, retained history, SVG metrics, alerts, and Prometheus.",
+    "url": "https://solutionforest.github.io/workflow-lens/",
+    "codeRepository": "https://github.com/solutionforest/workflow-lens",
+    "programmingLanguage": "Rust",
+    "author": {
+      "@type": "Organization",
+      "name": "Solution Forest Limited",
+      "url": "https://github.com/solutionforest"
+    }
+  }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button id="menu-toggle" class="icon-btn menu-btn" type="button" aria-label="Toggle navigation" aria-expanded="false">Menu</button>
+      <a class="brand" href="#introduction">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5"/>
+          <path d="M14.8 14.8 21 21"/>
+          <rect x="8" y="8" width="4" height="4" fill="#f53003" stroke="none"/>
+        </svg>
+        <span>Workflow Lens</span>
+      </a>
+      <span class="version-pill">v0.1.0</span>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <input id="doc-search" class="search-input" type="search" placeholder="Filter docs..." aria-label="Filter documentation sections">
+          <span class="search-kbd">/</span>
+        </div>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme">Dark</button>
+        <a class="icon-btn" href="https://github.com/solutionforest/workflow-lens" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group">
+        <p class="nav-title">Getting Started</p>
+        <ul class="nav-list">
+          <li><a href="#introduction" class="active">Introduction</a></li>
+          <li><a href="#installation">Installation</a></li>
+          <li><a href="#migrations">Database Migrations</a></li>
+          <li><a href="#application-setup">Application Setup</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Configuration &amp; Security</p>
+        <ul class="nav-list">
+          <li><a href="#configuration">Crate Configuration</a></li>
+          <li><a href="#access-control">IP Rules &amp; Read-Only Mode</a></li>
+          <li><a href="#reverse-proxies">Reverse Proxies</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Core Screens</p>
+        <ul class="nav-list">
+          <li><a href="#dashboard-and-workflows">Dashboard &amp; Workflows</a></li>
+          <li><a href="#run-timeline">Run Timeline &amp; Expected Path</a></li>
+          <li><a href="#paused-board">Paused Board &amp; Overdue</a></li>
+          <li><a href="#failures-and-recovery">Failures &amp; Recovery Center</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Observability</p>
+        <ul class="nav-list">
+          <li><a href="#metrics-and-charts">5-Minute SVG Metrics</a></li>
+          <li><a href="#alert-notifications">Slack &amp; Email Alerts</a></li>
+          <li><a href="#prometheus">Prometheus Endpoint</a></li>
+        </ul>
+      </div>
+      <div class="nav-group">
+        <p class="nav-title">Operations</p>
+        <ul class="nav-list">
+          <li><a href="#database-support">Database Matrix &amp; Testing</a></li>
+          <li><a href="#production-checklist">Production Checklist</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="content">
+      <article class="article">
+        <p class="eyebrow">Laravel Rust Durable Workflows</p>
+        <h1 id="introduction">Workflow Lens</h1>
+        <p class="lead">
+          A Waterline-style observability, timeline, and failure-recovery dashboard crate for
+          <strong>Laravel Rust</strong> (<code>laravel-rust</code> 0.1.4) durable workflows.
+          Add one crate, mount it on your router, and inspect every run at <code>/workflows</code>
+          with zero frontend build step.
+        </p>
+
+        <div class="grid-cards">
+          <div class="grid-card">
+            <h4>Zero Frontend Build</h4>
+            <p>MiniJinja templates, htmx, Instrument Sans, and IBM Plex Mono are embedded straight into the Rust binary. Works completely offline.</p>
+          </div>
+          <div class="grid-card">
+            <h4>Waterline-Style Depth</h4>
+            <p>Time-scaled Gantt step timelines, expected path comparison, Sleeping / Waiting / Backoff tabs, and normalized failure grouping.</p>
+          </div>
+          <div class="grid-card">
+            <h4>Safe Operator Actions</h4>
+            <p>Read-only by default, IP/CIDR allow &amp; deny rules, CSRF-guarded writes, immediate advance re-queue, and persistent audit logs.</p>
+          </div>
+          <div class="grid-card">
+            <h4>Multi-DB Verified</h4>
+            <p>Zero hand-written SQL. Every query uses <code>laravel::db</code> and runs in CI against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.</p>
+          </div>
+        </div>
+
+        <h2 id="installation">Installation</h2>
+        <p>
+          Workflow Lens targets <code>laravel-rust</code> 0.1.4 using the <strong>database</strong>
+          workflow store on your application's default database connection, alongside a running
+          <code>queue:work</code> process.
+        </p>
+        <p>
+          Add <code>workflow-lens</code> to your <code>Cargo.toml</code> and enable the single database
+          feature matching your driver so Cargo unifies features cleanly with <code>laravel-rust</code>:
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>Cargo.toml</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm"># Pick one feature matching your database: "sqlite", "postgres", or "mysql" (also for MariaDB).</span>
+[<span class="ty">dependencies</span>]
+laravel = { package = <span class="str">"laravel-rust"</span>, version = <span class="str">"0.1.4"</span>, features = [<span class="str">"database-postgres"</span>] }
+workflow-lens = { git = <span class="str">"https://github.com/solutionforest/workflow-lens"</span>, tag = <span class="str">"v0.1.0"</span>, features = [<span class="str">"postgres"</span>] }</code></pre>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Database</th>
+                <th>Cargo feature</th>
+                <th><code>DATABASE_URL</code> prefix</th>
+                <th>CI status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>SQLite</strong></td>
+                <td><code>sqlite</code></td>
+                <td><code>sqlite://</code></td>
+                <td>Verified</td>
+              </tr>
+              <tr>
+                <td><strong>PostgreSQL 16</strong></td>
+                <td><code>postgres</code></td>
+                <td><code>postgres://</code></td>
+                <td>Verified</td>
+              </tr>
+              <tr>
+                <td><strong>MySQL 8</strong></td>
+                <td><code>mysql</code></td>
+                <td><code>mysql://</code></td>
+                <td>Verified</td>
+              </tr>
+              <tr>
+                <td><strong>MariaDB 10.11</strong></td>
+                <td><code>mysql</code></td>
+                <td><code>mariadb://</code></td>
+                <td>Verified</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout warn">
+          <span class="callout-title">MariaDB URL Scheme</span>
+          <p>
+            MariaDB <strong>must</strong> use the <code>mariadb://</code> URL scheme (or
+            <code>ConnectionConfig::mariadb</code>). Using <code>mysql://</code> causes Laravel Rust
+            to emit MySQL-only upsert syntax, failing every workflow step write with a SQL syntax error.
+          </p>
+        </div>
+
+        <h2 id="migrations">Database Migrations</h2>
+        <p>
+          Workflow Lens works immediately against Laravel's built-in <code>workflow_*</code> tables.
+          To unlock history retention across <code>workflow:prune</code>, operator audit trails, recover
+          heartbeats, and 5-minute metrics snapshots, add the optional migrations after
+          <code>laravel::workflow::tables!()</code>:
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>database/migrations/2026_01_01_000000_create_workflow_tables.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm">// Built-in Laravel Rust workflow tables (required).</span>
+laravel::workflow::<span class="fn">tables!</span>();</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-bar"><span>database/migrations/2026_01_01_000002_create_workflow_lens_history.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm">// Optional: retains terminal run summaries &amp; searchable attributes after `workflow:prune`.</span>
+<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
+    workflow_lens::history::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
+}</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-bar"><span>database/migrations/2026_01_01_000003_create_workflow_lens_audit.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm">// Optional: records retry/cancel/resume/recover actions &amp; workflow:recover heartbeats.</span>
+<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
+    workflow_lens::audit::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
+}</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-bar"><span>database/migrations/2026_01_01_000004_create_workflow_lens_metrics.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm">// Optional (Phase 7b): persists 5-minute trend snapshots &amp; alert cooldown state.</span>
+<span class="kw">pub async fn</span> <span class="fn">migrate</span>(connection: &amp;<span class="ty">laravel::db::AnyConnection</span>) -&gt; <span class="ty">laravel::Result</span>&lt;()&gt; {
+    workflow_lens::metrics::<span class="fn">migrate</span>(connection).<span class="kw">await</span>
+}</code></pre>
+        </div>
+
+        <div class="callout tip">
+          <span class="callout-title">Graceful Degradation</span>
+          <p>
+            Every optional table checks <code>has_table</code> before reading or writing. You can deploy
+            the dashboard first and add history, audit, or metrics tables whenever you are ready —
+            nothing crashes if an optional table is absent.
+          </p>
+        </div>
+
+        <h2 id="application-setup">Application Setup</h2>
+        <p>
+          Configure Workflow Lens in the shared <code>Application::configure()</code> builder used by
+          your web server, queue worker, and CLI binary. Register the history event listener before
+          other workflow listeners, schedule <code>workflow:recover</code> with the heartbeat hook,
+          and mount the dashboard under <code>routing.routes</code>:
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>src/main.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="kw">use</span> std::process::<span class="ty">ExitCode</span>;
+<span class="kw">use</span> laravel::<span class="ty">Application</span>;
+
+<span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">ExitCode</span> {
+    <span class="ty">Application</span>::<span class="fn">configure</span>()
+        <span class="cm">// 1. Capture completed/failed/cancelled summaries before prune removes them.</span>
+        .<span class="fn">with_events</span>(|events, _| workflow_lens::history::<span class="fn">listen</span>(events))
+        .<span class="fn">with_migrations</span>(laravel::db::<span class="fn">migrations!</span>(<span class="str">"database/migrations"</span>))
+        <span class="cm">// 2. Keep overdue recovery, pruning, and 5-minute metrics/alerts scheduled.</span>
+        .<span class="fn">with_schedule</span>(|schedule, _| {
+            schedule
+                .<span class="fn">command</span>(<span class="str">"workflow:recover"</span>)
+                .<span class="fn">every_five_minutes</span>()
+                .<span class="fn">on_success</span>(workflow_lens::audit::record_recover);
+            schedule
+                .<span class="fn">call</span>(workflow_lens::alerts::tick)
+                .<span class="fn">every_five_minutes</span>();
+            schedule.<span class="fn">command</span>(<span class="str">"workflow:prune"</span>).<span class="fn">daily</span>();
+        })
+        <span class="cm">// 3. Configure trusted proxies if deployed behind nginx, Caddy, or a load balancer.</span>
+        .<span class="fn">with_middleware</span>(|middleware, _| {
+            middleware.<span class="fn">trust_proxies</span>([<span class="str">"10.0.0.0/8"</span>]);
+        })
+        <span class="cm">// 4. Mount inside `routes` (not `web`): Workflow Lens guards its own writes.</span>
+        .<span class="fn">with_routing</span>(|routing, _| {
+            routing.<span class="fn">routes</span>(|route| {
+                workflow_lens::<span class="fn">mount</span>(route, workflow_lens::<span class="ty">Config</span>::<span class="fn">default</span>());
+            });
+        })
+        .<span class="fn">run</span>()
+}</code></pre>
+        </div>
+
+        <p>Run migrations, keep a queue worker alive, and wire the standard Laravel scheduler cron:</p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm"># Run migrations before deploying listeners</span>
+./app migrate
+
+<span class="cm"># Run the queue worker (supervise with systemd / supervisor)</span>
+./app queue:work
+
+<span class="cm"># Crontab entry for the scheduler (recover heartbeat, pruning, metrics &amp; alerts)</span>
+* * * * * cd /srv/app &amp;&amp; ./app schedule:run &gt;&gt; /dev/null 2&gt;&amp;1</code></pre>
+        </div>
+
+        <h2 id="configuration">Crate Configuration</h2>
+        <p>
+          Pass a custom <code>workflow_lens::Config</code> to change the URL mount prefix, settings
+          file location, or custom workflow table names:
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>src/routes.rs</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>workflow_lens::<span class="fn">mount</span>(
+    route,
+    workflow_lens::<span class="ty">Config</span> {
+        prefix: <span class="str">"/ops/workflows"</span>.<span class="fn">into</span>(),
+        settings_path: <span class="str">"/var/lib/myapp/workflow-lens.json"</span>.<span class="fn">into</span>(),
+        runs_table: <span class="str">"workflow_runs"</span>.<span class="fn">into</span>(),
+        steps_table: <span class="str">"workflow_steps"</span>.<span class="fn">into</span>(),
+        waits_table: <span class="str">"workflow_waits"</span>.<span class="fn">into</span>(),
+    },
+);</code></pre>
+        </div>
+
+        <h2 id="access-control">IP Rules &amp; Read-Only Mode</h2>
+        <p>
+          Workflow Lens starts locked down: <strong>only <code>127.0.0.1</code> and <code>::1</code>
+          are allowed</strong>, and <strong>read-only mode is enabled</strong> so no run can be retried,
+          cancelled, or resumed until you explicitly turn read-only off in Settings.
+        </p>
+        <p>
+          Rules are evaluated top to bottom and the <strong>first match wins</strong>. If any
+          <code>allow</code> rule is present, every unmatched IP receives <code>403 Forbidden</code>.
+          The Settings UI refuses any edit that would lock out your own current IP, and disabling the
+          dashboard keeps <code>/workflows/settings</code> reachable so you can turn it back on.
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>storage/app/workflow-lens.json</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>{
+  <span class="str">"enabled"</span>: <span class="kw">true</span>,
+  <span class="str">"read_only"</span>: <span class="kw">true</span>,
+  <span class="str">"prometheus"</span>: <span class="kw">false</span>,
+  <span class="str">"rules"</span>: [
+    { <span class="str">"action"</span>: <span class="str">"deny"</span>,  <span class="str">"cidr"</span>: <span class="str">"10.0.50.9/32"</span> },
+    { <span class="str">"action"</span>: <span class="str">"allow"</span>, <span class="str">"cidr"</span>: <span class="str">"127.0.0.1/32"</span> },
+    { <span class="str">"action"</span>: <span class="str">"allow"</span>, <span class="str">"cidr"</span>: <span class="str">"203.0.113.0/24"</span> }
+  ]
+}</code></pre>
+        </div>
+
+        <h2 id="reverse-proxies">Reverse Proxies</h2>
+        <div class="callout warn">
+          <span class="callout-title">Critical Production Security Check</span>
+          <p>
+            If a reverse proxy (nginx, Caddy, Envoy) runs on the <strong>same host</strong> as your
+            Laravel Rust binary and you do <em>not</em> call <code>middleware.trust_proxies([...])</code>,
+            every inbound request arrives from <code>127.0.0.1</code> — which matches the default
+            localhost allow rule and exposes the dashboard publicly. Always configure
+            <code>trust_proxies</code> and verify from an external IP that Settings shows your real
+            client IP (or returns <code>403</code>).
+          </p>
+        </div>
+
+        <h2 id="dashboard-and-workflows">Dashboard &amp; Workflows</h2>
+        <p>
+          The <strong>Dashboard</strong> (<code>/workflows</code>) polls every 3 seconds to show live
+          status counts over the latest 1,000 runs, any overdue alert banner, runs needing attention,
+          and recent activity. The <strong>Workflows</strong> catalog (<code>/workflows/catalog</code>)
+          summarizes total runs, success rate, average and p95 elapsed duration, and latest failure
+          timestamp per workflow — combining live rows with retained <code>workflow_lens_history</code>
+          entries so stats survive <code>workflow:prune</code>.
+        </p>
+
+        <figure class="shot">
+          <img src="./screenshots/1-dashboard.png" alt="Workflow Lens Dashboard showing live status cards, needs attention, and recent runs" width="1180" height="760" loading="lazy">
+          <figcaption>Dashboard — live 3-second polling over status cards, Needs Attention, and Recent Runs.</figcaption>
+        </figure>
+
+        <figure class="shot">
+          <img src="./screenshots/2-workflows.png" alt="Workflows catalog showing total runs, success rate, average duration, and p95 duration" width="1180" height="760" loading="lazy">
+          <figcaption>Workflows catalog — click any workflow to filter its paginated, searchable run history.</figcaption>
+        </figure>
+
+        <h2 id="run-timeline">Run Timeline &amp; Expected Path</h2>
+        <p>
+          Opening any run (<code>/workflows/runs/{id}</code>) renders a time-scaled Gantt bar per step,
+          sleep, and wait with duration and attempt counts. Unfinished runs refresh automatically every
+          3 seconds, automatically pausing while you focus or type inside a Resume input so your JSON
+          payload is never overwritten.
+        </p>
+        <ul>
+          <li><strong>Live entry state:</strong> displays exact sleep countdowns (<code>Sleeping · wakes in 1d 23h</code>), wait durations and timeout deadlines, and retry backoff schedules (<code>Attempt 1 failed · attempt 2 in 1m 52s</code>).</li>
+          <li><strong>Expected path:</strong> compares unfinished or failed runs against the latest completed run of the same workflow, normalizing record IDs inside wait tokens (<code>expense.*.approve</code>) and greying out unreached steps as <code>expected</code> or <code>not run</code>.</li>
+          <li><strong>Framework limits:</strong> Laravel Rust records a step only when it returns, fails, or schedules a retry; <code>workflow::find</code> does not expose step output; and manual Retry removes the failed step row (Workflow Lens preserves a failure summary in <code>workflow_lens_audit</code>).</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="./screenshots/9-timeline-live-retry.png" alt="Run detail Gantt timeline showing retry backoff state and expected upcoming steps" width="1180" height="992" loading="lazy">
+          <figcaption>Run timeline — live retry backoff state on step 03 with expected upcoming entries from the latest completed run.</figcaption>
+        </figure>
+
+        <h2 id="paused-board">Paused Board &amp; Overdue Detection</h2>
+        <p>
+          The <strong>Paused</strong> board (<code>/workflows/paused</code>) separates unfinished runs
+          into three live-updating tabs:
+        </p>
+        <ul>
+          <li><strong>Sleeping:</strong> sorted by soonest wake time first, with countdown and UTC wake timestamp.</li>
+          <li><strong>Waiting for token:</strong> sorted by longest waiting first, showing token name, elapsed wait, timeout deadline, and an inline JSON <strong>Resume</strong> form (when not read-only).</li>
+          <li><strong>Backoff:</strong> steps waiting to retry after a failure, showing failed attempt count, next retry countdown, and last error message.</li>
+        </ul>
+        <p>
+          A run triggers the red <strong>Overdue</strong> banner on both Dashboard and Paused whenever
+          it is more than 60 seconds past its wake time, holds an expired worker lease while
+          <code>running</code>, or received a resume value that no worker has advanced.
+        </p>
+
+        <figure class="shot">
+          <img src="./screenshots/13-paused-sleeping.png" alt="Paused board showing sleeping workflows sorted by soonest wake time" width="1180" height="760" loading="lazy">
+          <figcaption>Paused board — Sleeping, Waiting for token (with inline Resume), and Backoff tabs.</figcaption>
+        </figure>
+
+        <figure class="shot">
+          <img src="./screenshots/16-overdue-banner.png" alt="Dashboard displaying the red overdue alert banner and overdue runs table" width="1180" height="2526" loading="lazy">
+          <figcaption>Overdue red alert banner — detects missed wake times, expired worker leases, and unadvanced resumed waits.</figcaption>
+        </figure>
+
+        <h2 id="failures-and-recovery">Failures &amp; Recovery Center</h2>
+        <p>
+          The <strong>Failures</strong> screen (<code>/workflows/failures</code>) groups failed runs by
+          <code>(workflow, failed step, normalized error)</code> — automatically blanking numeric IDs
+          and UUIDs so errors like <code>order 17 declined</code> and <code>order 18 declined</code>
+          collapse into one actionable group.
+        </p>
+        <ul>
+          <li><strong>Retry group:</strong> retries up to 200 affected runs in one confirmed action and immediately queues each run's <code>laravel.workflow.advance.v1</code> job through Laravel's queue dispatcher (working across every queue driver).</li>
+          <li><strong>Recover overdue:</strong> queues advance jobs for up to 50 overdue runs directly from the banner.</li>
+          <li><strong>Lease lost badge:</strong> checks <code>leased_until</code> for every visible running run to surface crashed workers without any 500-row cap.</li>
+          <li><strong>Audit trail &amp; heartbeat:</strong> records who retried, cancelled, resumed, or recovered each run (by client IP, without storing sensitive resume payloads) and warns when <code>workflow:recover</code> has not succeeded for over 15 minutes.</li>
+        </ul>
+
+        <h2 id="metrics-and-charts">5-Minute SVG Metrics</h2>
+        <p>
+          The <strong>Metrics</strong> page (<code>/workflows/trends</code>) renders three pure-SVG
+          charts with zero JavaScript charting libraries: <strong>Throughput</strong> (stacked
+          completed / failed / cancelled 5-minute buckets), <strong>Failure rate %</strong>, and
+          <strong>p95 duration</strong>. Filter by <code>1h</code>, <code>6h</code>, <code>24h</code>,
+          or <code>7d</code> and scope to any single workflow.
+        </p>
+        <p>
+          Schedule <code>workflow_lens::alerts::tick</code> (or <code>workflow_lens::metrics::snapshot</code>)
+          every five minutes to persist buckets into <code>workflow_lens_metrics</code> across both
+          live and pruned history rows. Before snapshots exist, the page automatically falls back to
+          bucketing recent runs on the fly.
+        </p>
+
+        <figure class="shot">
+          <img src="./screenshots/22-metrics-trends.png" alt="Metrics page displaying pure SVG throughput bars, failure rate curve, and p95 duration trend" width="1180" height="1750" loading="lazy">
+          <figcaption>Metrics — pure server-rendered SVG charts for throughput, failure rate %, and p95 duration.</figcaption>
+        </figure>
+
+        <h2 id="alert-notifications">Slack &amp; Email Alerts</h2>
+        <p>
+          When <code>workflow_lens::alerts::tick</code> runs on your schedule, Workflow Lens evaluates
+          three configurable rules and delivers alerts via Slack incoming webhooks
+          (<code>laravel::http::client</code>) and/or email (<code>laravel::mail</code>):
+        </p>
+        <ol>
+          <li><strong>Failure rate spike:</strong> fires when finished runs in the last hour meet <code>min_runs</code> and <code>failed / finished &gt;= failure_rate_percent</code>.</li>
+          <li><strong>Overdue runs:</strong> fires when overdue runs reach <code>overdue_threshold</code>.</li>
+          <li><strong>Stale recover heartbeat:</strong> fires when the last <code>workflow:recover</code> heartbeat is older than <code>heartbeat_max_age_minutes</code>.</li>
+        </ol>
+        <p>
+          Each alert key stores its last delivery timestamp in <code>workflow_lens_alerts</code> so
+          repeat notifications are suppressed during <code>cooldown_minutes</code> (default 30 minutes).
+          Configure channels, thresholds, and cooldown live in <strong>Settings</strong> without restarting.
+        </p>
+
+        <h2 id="prometheus">Prometheus Endpoint</h2>
+        <p>
+          Turn on <strong>Prometheus endpoint</strong> in Settings (off by default) to expose
+          Prometheus 0.0.4 text metrics at <code>/workflows/metrics</code>. Access remains protected
+          by your IP/CIDR rules — add your Prometheus server's IP or private subnet to your allow rules.
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>prometheus.yml</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>scrape_configs:
+  - job_name: <span class="str">"workflow-lens"</span>
+    metrics_path: <span class="str">"/workflows/metrics"</span>
+    scrape_interval: <span class="num">30s</span>
+    static_configs:
+      - targets: [<span class="str">"app.internal:8080"</span>]</code></pre>
+        </div>
+
+        <div class="code-block">
+          <div class="code-bar"><span>Sample output — GET /workflows/metrics</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm"># HELP workflow_lens_runs Current sampled workflow runs by status.</span>
+<span class="cm"># TYPE workflow_lens_runs gauge</span>
+workflow_lens_runs{status=<span class="str">"completed"</span>} <span class="num">142</span>
+workflow_lens_runs{status=<span class="str">"failed"</span>} <span class="num">3</span>
+workflow_lens_runs{status=<span class="str">"waiting"</span>} <span class="num">19</span>
+<span class="cm"># HELP workflow_lens_overdue_runs Unfinished runs past the overdue grace period.</span>
+<span class="cm"># TYPE workflow_lens_overdue_runs gauge</span>
+workflow_lens_overdue_runs <span class="num">0</span>
+<span class="cm"># HELP workflow_lens_lease_lost_runs Running runs whose worker lease has expired.</span>
+<span class="cm"># TYPE workflow_lens_lease_lost_runs gauge</span>
+workflow_lens_lease_lost_runs <span class="num">0</span>
+<span class="cm"># HELP workflow_lens_recover_heartbeat_age_seconds Seconds since last workflow:recover heartbeat (-1 if never reported).</span>
+<span class="cm"># TYPE workflow_lens_recover_heartbeat_age_seconds gauge</span>
+workflow_lens_recover_heartbeat_age_seconds <span class="num">84</span></code></pre>
+        </div>
+
+        <h2 id="database-support">Database Matrix &amp; Testing</h2>
+        <p>
+          Every database query in Workflow Lens runs in CI against SQLite, PostgreSQL 16, MySQL 8,
+          and MariaDB 10.11. To run the database test suite locally against any server (the test suite
+          drops and recreates only workflow tables in the target database):
+        </p>
+
+        <div class="code-block">
+          <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code><span class="cm"># SQLite (in-memory default)</span>
+cargo test --features sqlite
+
+<span class="cm"># PostgreSQL 16</span>
+LENS_TEST_DATABASE_URL=postgres://lens:lens@127.0.0.1:5432/lens \
+  cargo test --features postgres --lib
+
+<span class="cm"># MySQL 8</span>
+LENS_TEST_DATABASE_URL=mysql://lens:lens@127.0.0.1:3306/lens \
+  cargo test --features mysql --lib
+
+<span class="cm"># MariaDB 10.11 (note mariadb:// scheme)</span>
+LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
+  cargo test --features mysql --lib</code></pre>
+        </div>
+
+        <h2 id="production-checklist">Production Checklist</h2>
+        <ol>
+          <li><strong>Run migrations first:</strong> apply <code>workflow_tables</code> plus optional <code>history</code>, <code>audit</code>, and <code>metrics</code> migrations before enabling listeners.</li>
+          <li><strong>Verify proxy trust:</strong> set <code>middleware.trust_proxies([...])</code> and confirm external requests see their real IP or <code>403</code>.</li>
+          <li><strong>Persist settings file:</strong> ensure <code>Config.settings_path</code> lives on writable persistent storage across deploys.</li>
+          <li><strong>Run queue workers &amp; scheduler cron:</strong> keep <code>queue:work</code> supervised and <code>schedule:run</code> triggered every minute.</li>
+          <li><strong>Keep read-only enabled by default:</strong> disable read-only only when operators need Retry, Cancel, Resume, or Recover actions.</li>
+          <li><strong>Restrict Prometheus scraping:</strong> enable <code>/workflows/metrics</code> only after allowing your scraper's CIDR in IP rules.</li>
+          <li><strong>Test MariaDB URLs:</strong> always use <code>mariadb://</code> when connecting to MariaDB servers.</li>
+        </ol>
+
+        <footer class="doc-footer">
+          <span>Workflow Lens v0.1.0 · Solution Forest Limited</span>
+          <span>Built for Laravel Rust 0.1.4 · <a href="https://github.com/solutionforest/workflow-lens">GitHub Repository</a></span>
+        </footer>
+      </article>
+    </main>
+
+    <aside class="toc" aria-label="On this page">
+      <p class="toc-title">On this page</p>
+      <ul class="toc-list">
+        <li><a href="#introduction">Introduction</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#migrations">Database Migrations</a></li>
+        <li><a href="#application-setup">Application Setup</a></li>
+        <li><a href="#configuration">Crate Configuration</a></li>
+        <li><a href="#access-control">IP Rules &amp; Read-Only</a></li>
+        <li><a href="#reverse-proxies">Reverse Proxies</a></li>
+        <li><a href="#dashboard-and-workflows">Dashboard &amp; Workflows</a></li>
+        <li><a href="#run-timeline">Run Timeline</a></li>
+        <li><a href="#paused-board">Paused Board &amp; Overdue</a></li>
+        <li><a href="#failures-and-recovery">Failures &amp; Recovery</a></li>
+        <li><a href="#metrics-and-charts">5-Minute SVG Metrics</a></li>
+        <li><a href="#alert-notifications">Slack &amp; Email Alerts</a></li>
+        <li><a href="#prometheus">Prometheus Endpoint</a></li>
+        <li><a href="#database-support">Database Matrix</a></li>
+        <li><a href="#production-checklist">Production Checklist</a></li>
+      </ul>
+    </aside>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
