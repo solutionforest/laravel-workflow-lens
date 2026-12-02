@@ -1,6 +1,6 @@
 [package]
 name = "workflow-lens"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 # laravel-rust 0.1.4 needs 1.99; CI builds with exactly this toolchain too.
 rust-version = "1.99"

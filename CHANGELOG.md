@@ -6,13 +6,18 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
 ### Added
 - **`WorkflowLens` service provider for one-line installation:** `providers.add(WorkflowLens::new())` automatically registers routes, bundled migrations, history listeners, `workflow:recover` with heartbeat reporting, and the 5-minute metrics/alerts tick. Supports `.path()`, `.settings_path()`, `.without_recover_schedule()`, and `.without_alerts_schedule()`, and reads custom table names directly from your workflow store config. Manual setup helpers remain available.
 - MIT license and crates.io metadata (license, homepage, docs.rs link, and packaged-file allowlist). Updated `README.md` to install from crates.io (`workflow-lens = "0.2"`) with absolute links and image URLs for crates.io rendering.
 - CI packaging check verifying the crates.io archive builds cleanly (`cargo publish --dry-run --features sqlite`).
+- Security-hardened **Laravel Cloud public demo** (`examples/cloud-demo/`) with immutable `ReadOnlySettings`, one-click workflow triggers, and an interactive 3D Three.js flowchart explainer.
 
 ### Changed
 - `history::migrate` now skips backfilling instead of failing when workflow tables do not yet exist or when the non-database workflow store is configured, allowing provider migrations to run in any order.
+- CI runs on GitHub-hosted `ubuntu-latest` runners so the public repository never executes untrusted pull requests on a self-hosted runner.
+- Polished documentation, GitHub Pages site, rustdoc, and example READMEs for consistent wording and up-to-date setup instructions.
 
 ## [0.2.1] - 2026-12-02
 
@@ -45,7 +50,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/solutionforest/workflow-lens/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/solutionforest/workflow-lens/releases/tag/v0.1.0

@@ -174,7 +174,7 @@ h1 {{
         </svg>
         <span>Workflow Lens</span>
       </div>
-      <span class="tag">v0.2.1 · Laravel Rust 0.1.4</span>
+      <span class="tag">v0.2.2 · Laravel Rust 0.1.4</span>
     </div>
     <div class="main">
       <div class="left">
