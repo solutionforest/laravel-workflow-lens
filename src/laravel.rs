@@ -293,14 +293,6 @@ pub(crate) fn row(
     }
 }
 
-fn text(value: &serde_json::Value, key: &str) -> Option<String> {
-    match value.get(key)? {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(s) => Some(s.clone()),
-        other => Some(other.to_string()),
-    }
-}
-
 /// Stands in for the framework's private advance job (`laravel-rust` 0.1.4): the same name and
 /// data, so a worker runs the framework's own handler for it. Not registered with `#[job]`, so
 /// it never claims the name; `handle` only runs if the framework stops registering that name.
@@ -388,37 +380,32 @@ impl Source for DbSource {
             let Some(info) = workflow::find(id).await.map_err(|e| e.to_string())? else {
                 return Ok(None);
             };
-            let json = serde_json::to_value(&info).map_err(|e| e.to_string())?;
             let run = RunRow {
-                id: id.to_string(),
-                workflow: text(&json, "workflow").unwrap_or_default(),
-                status: text(&json, "status").unwrap_or_default(),
-                error: text(&json, "error"),
-                wake_at: text(&json, "wake_at"),
-                created_at: text(&json, "created_at").unwrap_or_default(),
-                finished_at: text(&json, "finished_at"),
+                id: info.id().to_string(),
+                workflow: info.workflow().to_owned(),
+                status: info.status().to_string(),
+                error: info.error().map(str::to_owned),
+                wake_at: info.wake_at().map(|time| time.to_string()),
+                created_at: info.created_at().to_string(),
+                finished_at: info.finished_at().map(|time| time.to_string()),
                 waiting_for: info.waiting_for().map(str::to_owned).collect(),
             };
-            let steps = json["steps"].as_array().map_or_default(|steps| {
-                steps
-                    .iter()
-                    .map(|s| StepRow {
-                        kind: text(s, "kind").unwrap_or_default(),
-                        name: text(s, "name").unwrap_or_default(),
-                        status: text(s, "status").unwrap_or_default(),
-                        tries: s["tries"]
-                            .as_u64()
-                            .and_then(|n| u32::try_from(n).ok())
-                            .unwrap_or(0),
-                        output: text(s, "output"),
-                        error: text(s, "error"),
-                        wake_at: text(s, "wake_at"),
-                        started_at: text(s, "started_at"),
-                        finished_at: text(s, "finished_at"),
-                        timed_out: s["timed_out"].as_bool().unwrap_or(false),
-                    })
-                    .collect()
-            });
+            let steps = info
+                .steps()
+                .iter()
+                .map(|step| StepRow {
+                    kind: step.kind().as_str().to_owned(),
+                    name: step.name().to_owned(),
+                    status: step.status().as_str().to_owned(),
+                    tries: step.tries(),
+                    output: None,
+                    error: step.error().map(str::to_owned),
+                    wake_at: step.wake_at().map(|time| time.to_string()),
+                    started_at: Some(step.started_at().to_string()),
+                    finished_at: step.finished_at().map(|time| time.to_string()),
+                    timed_out: step.timed_out(),
+                })
+                .collect();
             Ok(Some((run, steps)))
         })
     }

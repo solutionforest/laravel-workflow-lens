@@ -4,11 +4,17 @@ A self-contained, security-hardened live demo app for **Workflow Lens** + **Lara
 
 Visitors land on `/` to trigger real durable workflows with one click (multi-step onboarding, human approval waits, flaky payment failures, 2-day sleeps, and full showcase seeding), watch live server & run stats update every 2 seconds, and jump straight into `/workflows` to explore every screen of Workflow Lens.
 
-## Run locally (30 seconds, SQLite)
+The **Follow a workflow** panel previews four scenarios. Starting an individual scenario follows that exact run’s live state and links to the full timeline. The Three.js scene renders the same stages as the text view. The text view is available on devices without WebGL, and the scene respects reduced-motion preferences.
+
+## Run locally (SQLite)
+
+Use Rust and Node.js 24 or newer. Laravel serves the built bundle from `public/demo-assets`.
 
 ```shell
 cd examples/cloud-demo
 cp .env.example .env
+npm ci
+npm run build
 cargo run -- migrate
 cargo run -- serve --port=8123
 ```
@@ -20,8 +26,10 @@ With `DEMO_EMBEDDED_WORKER=true` (the default in `.env.example`), `serve` superv
 ## Deploy to Laravel Cloud (PostgreSQL)
 
 1. **Create a new app** in Laravel Cloud pointing to this repository, with a **Managed PostgreSQL** database attached.
-2. **Build command:**
+2. **Build commands** (with Node.js available in the build environment):
    ```shell
+   npm --prefix examples/cloud-demo ci
+   npm --prefix examples/cloud-demo run build
    cargo build --release --manifest-path examples/cloud-demo/Cargo.toml --no-default-features --features postgres
    ```
 3. **Deploy command (runs migrations idempotently):**
@@ -30,7 +38,8 @@ With `DEMO_EMBEDDED_WORKER=true` (the default in `.env.example`), `serve` superv
    ```
 4. **Start command:**
    ```shell
-   ./examples/cloud-demo/target/release/workflow-lens-cloud-demo serve --host=0.0.0.0 --port=${PORT:-8080}
+   cd examples/cloud-demo
+   ./target/release/workflow-lens-cloud-demo serve --host=0.0.0.0 --port=${PORT:-8080}
    ```
 5. **Environment variables** (see `.env.laravel-cloud.example`):
    - `APP_ENV=production`
@@ -40,6 +49,7 @@ With `DEMO_EMBEDDED_WORKER=true` (the default in `.env.example`), `serve` superv
    - `DATABASE_URL=...` (provided by Laravel Cloud Managed PostgreSQL)
    - `QUEUE_CONNECTION=database`
    - `WORKFLOW_STORE=database`
+   - `CACHE_STORE=database` (shares Laravel’s throttle counters across web instances using the included cache migration)
    - `DEMO_EMBEDDED_WORKER=true` (single dyno; or set `false` and add a Laravel Cloud Worker running `queue:work --sleep=1` + Scheduler running `schedule:run`)
 6. **Health check path:** `/health`
 
@@ -53,8 +63,8 @@ A multi-stage `Dockerfile` is also included (`examples/cloud-demo/Dockerfile`) i
 | **SSRF via Slack webhooks** | `alerts.enabled` is locked `false` and immutable; zero outbound HTTP requests can ever be triggered. |
 | **Email spam relay** | `alerts.mail_to` is locked empty and immutable; zero outbound email can ever be sent. |
 | **Destructive operator actions** | `read_only` is locked `true`; `/workflows/runs/*/retry`, `cancel`, `resume`, `bulk`, `/failures/*/retry`, and `/recover` all return `403`. |
-| **Cross-site request forgery (CSRF)** | All `POST /demo/*` routes require `X-Demo-Request: 1` and verify `Origin` matches `Host`. |
-| **Flooding / resource exhaustion** | Sliding-window rate limiter (15 triggers/min per IP, 60/min globally) returning `429` + `Retry-After`; active runs capped at 80 and finished runs auto-pruned beyond 150. |
+| **Cross-site request forgery (CSRF)** | All `POST /demo/*` routes require `X-Demo-Request: 1` and verify a supplied `Origin` matches Laravel’s proxy-aware request origin. |
+| **Flooding / resource exhaustion** | Laravel’s cache-backed `Throttle` middleware (15 mutations/min per client, 60/min across clients) returning `429` + `Retry-After`; active runs capped at 80 and finished runs auto-pruned beyond 150. |
 | **Arbitrary user input / filesystem writes** | Fixed allow-listed scenario names (`showcase`, `onboard`, `approval`, `failure`, `sleep`), fixed approval payload (`true`), zero user-supplied strings or filesystem marker files. |
 | **Reverse proxy IP spoofing** | `middleware.trust_proxies` configured for private cloud proxy CIDRs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.1/32`). |
 | **Clickjacking / MIME sniffing** | Global `SecurityHeaders` middleware sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Permissions-Policy`. |
