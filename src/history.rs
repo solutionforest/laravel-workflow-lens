@@ -1,6 +1,7 @@
 //! Optional Laravel migration and event listeners for retained workflow summaries.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use laravel::config::{self, workflow::StoreConfig};
@@ -17,6 +18,11 @@ const TERMINAL: [&str; 3] = ["completed", "failed", "cancelled"];
 
 /// Create the history table and capture terminal runs still present in the workflow store.
 /// Call from an application migration after creating Laravel's workflow tables.
+///
+/// # Errors
+///
+/// Fails if the table can't be created, the workflow store isn't the database store, or
+/// the backfill can't read a run.
 pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
     // Connection migrations can be retried if the backfill was interrupted.
     if !connection.schema().has_table(TABLE).await? {
@@ -93,8 +99,10 @@ async fn capture(connection: &AnyConnection, id: RunId) -> laravel::Result<()> {
     let attributes = run
         .attributes()
         .iter()
-        .map(|(key, value)| format!("{key}={value}\n"))
-        .collect::<String>();
+        .fold(String::new(), |mut text, (key, value)| {
+            let _ = writeln!(text, "{key}={value}");
+            text
+        });
     let values = db::values! {
         workflow: run.workflow(),
         status: status,
@@ -102,7 +110,7 @@ async fn capture(connection: &AnyConnection, id: RunId) -> laravel::Result<()> {
         wake_at: run.wake_at(),
         created_at: run.created_at(),
         finished_at: finished_at,
-        step_count: run.steps().len() as i64,
+        step_count: crate::timeline::to_i64(run.steps().len()),
         attributes: attributes,
     };
     let id = id.to_string();
@@ -296,8 +304,8 @@ mod tests {
                 workflow: Some("order".into()),
                 ..RunQuery::default()
             },
-            from: Some("2025-01-02".parse().unwrap()),
-            through: Some("2025-01-02".parse().unwrap()),
+            from: Some(jiff::civil::date(2025, 1, 2)),
+            through: Some(jiff::civil::date(2025, 1, 2)),
             search: search.into(),
             offset,
         }

@@ -1,8 +1,8 @@
 //! 5-minute trend snapshots, pure SVG charts (no JS), and Prometheus exposition.
 //!
 //! Chart math and Prometheus formatting are pure so they unit-test without a database. Under the
-//! `laravel` feature, [`migrate`] creates the optional `workflow_lens_metrics` and
-//! `workflow_lens_alerts` tables and [`snapshot`] records 5-minute buckets from `workflow_runs`
+//! `laravel` feature, `migrate` creates the optional `workflow_lens_metrics` and
+//! `workflow_lens_alerts` tables and `snapshot` records 5-minute buckets from `workflow_runs`
 //! and `workflow_lens_history`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,7 @@ pub const BUCKET_SECONDS: i64 = 300;
 pub const ALL_WORKFLOWS: &str = "*";
 
 /// Floor a timestamp to its 5-minute UTC bucket boundary.
+#[must_use]
 pub fn bucket_start(ts: Timestamp) -> Timestamp {
     let sec = ts.as_second();
     let floored = sec - sec.rem_euclid(BUCKET_SECONDS);
@@ -68,6 +69,7 @@ impl BucketAcc {
 
 /// Bucket finished `(workflow, status, created_at, finished_at)` tuples into 5-minute points,
 /// emitting one row per workflow plus an `"*"` aggregate row per active bucket.
+#[must_use]
 pub fn aggregate_runs(runs: &[(String, String, Timestamp, Timestamp)]) -> Vec<MetricPoint> {
     let mut accs: BTreeMap<(Timestamp, String), BucketAcc> = BTreeMap::new();
     for (workflow, status, created, finished) in runs {
@@ -75,7 +77,7 @@ pub fn aggregate_runs(runs: &[(String, String, Timestamp, Timestamp)]) -> Vec<Me
             continue;
         }
         let bucket = bucket_start(*finished);
-        let dur = (*finished - *created).as_millis().max(0) as i64;
+        let dur = crate::timeline::millis(*finished - *created).max(0);
         accs.entry((bucket, workflow.clone()))
             .or_default()
             .add(status, dur);
@@ -89,6 +91,7 @@ pub fn aggregate_runs(runs: &[(String, String, Timestamp, Timestamp)]) -> Vec<Me
 }
 
 /// Build a [`MetricSeries`] on the fly from `RunRow`s when no snapshot table is populated yet.
+#[must_use]
 pub fn series_from_runs(
     runs: &[RunRow],
     workflow: Option<&str>,
@@ -125,22 +128,35 @@ pub fn series_from_runs(
     }
 }
 
+/// Everything the Trends page shows for one window.
 #[derive(Debug, Serialize)]
 pub struct Charts {
+    /// Stacked completed, cancelled and failed bars per bucket, as an inline SVG document.
     pub throughput_svg: String,
+    /// Failure percentage per bucket, as an inline SVG document.
     pub failure_rate_svg: String,
+    /// p95 duration per bucket, as an inline SVG document.
     pub p95_svg: String,
+    /// Finished runs in the window.
     pub total_runs: u64,
+    /// Of those, completed runs.
     pub completed_runs: u64,
+    /// Of those, failed runs.
     pub failed_runs: u64,
+    /// Failed runs as a percentage of finished runs; `None` when nothing finished.
     pub failure_rate: Option<f64>,
+    /// The newest bucket's p95 duration, readable (`1.4s`).
     pub latest_p95: Option<String>,
+    /// The largest bucket p95 duration in the window, readable.
     pub peak_p95: Option<String>,
+    /// The most runs that finished in one bucket.
     pub peak_throughput: u64,
+    /// How many buckets have data.
     pub bucket_count: usize,
 }
 
 /// Render three pure-SVG charts (throughput, failure rate, p95 duration) for `points`.
+#[must_use]
 pub fn build_charts(points: &[MetricPoint], hours: u32, now: Timestamp) -> Charts {
     let total_runs: u64 = points.iter().map(|p| p.total).sum();
     let completed_runs: u64 = points.iter().map(|p| p.completed).sum();
@@ -198,7 +214,7 @@ pub fn build_charts(points: &[MetricPoint], hours: u32, now: Timestamp) -> Chart
         "#21201c",
         "rgba(33,32,28,0.06)",
         |p| p.p95_ms.max(0) as f64,
-        |v| human(v.round() as i64),
+        |v| human(round_ms(v)),
         |p, _| format!("{} · p95 {}", short_utc(&p.bucket), human(p.p95_ms)),
     );
 
@@ -229,7 +245,8 @@ const PLOT_H: f64 = H - PAD_T - PAD_B;
 fn svg_frame(y_top: &str, y_mid: &str, y_bot: &str, start: Timestamp, end: Timestamp) -> String {
     let mid_y = PAD_T + PLOT_H / 2.0;
     let bot_y = PAD_T + PLOT_H;
-    let mid_ts = Timestamp::from_second((start.as_second() + end.as_second()) / 2).unwrap_or(end);
+    let mid_ts =
+        Timestamp::from_second(i64::midpoint(start.as_second(), end.as_second())).unwrap_or(end);
     let mut s = format!(
         "<svg class=\"chart-svg\" viewBox=\"0 0 {W} {H}\" role=\"img\" preserveAspectRatio=\"xMidYMid meet\">"
     );
@@ -378,6 +395,15 @@ fn render_line_svg(
     svg
 }
 
+/// A chart axis value in milliseconds, rounded. Axis values come from stored `i64` durations.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the value is at most an i64 duration"
+)]
+fn round_ms(value: f64) -> i64 {
+    value.round() as i64
+}
+
 fn short_utc(iso: &str) -> String {
     // "2026-12-02T10:25:00Z" -> "12-02 10:25"
     if iso.len() >= 16 {
@@ -395,6 +421,7 @@ fn xml_escape(text: &str) -> String {
 }
 
 /// Format current dashboard health and per-workflow stats in Prometheus 0.0.4 text format.
+#[must_use]
 pub fn prometheus(
     status_counts: &[(&str, usize)],
     overdue: usize,
@@ -494,6 +521,10 @@ mod store {
 
     use super::{ALL_WORKFLOWS, aggregate_runs};
     use crate::source::{MetricPoint, MetricSeries, WORKFLOW_SAMPLE};
+    use crate::timeline::to_i64;
+
+    /// One stored bucket: time, workflow, total, completed, failed, cancelled and p95 ms.
+    type PointTuple = (Timestamp, String, i64, i64, i64, i64, i64);
 
     pub(crate) const METRICS_TABLE: &str = "workflow_lens_metrics";
     pub(crate) const ALERTS_TABLE: &str = "workflow_lens_alerts";
@@ -502,6 +533,13 @@ mod store {
 
     /// Create the optional `workflow_lens_metrics` and `workflow_lens_alerts` tables.
     /// Call from an application migration.
+    ///
+    /// Create the `workflow_lens_metrics` snapshot table and the `workflow_lens_alerts` cooldown table.
+    /// Call from an application migration.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the schema can't be read or a table can't be created.
     pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
         if !connection.schema().has_table(METRICS_TABLE).await? {
             connection
@@ -540,17 +578,30 @@ mod store {
             .await
     }
 
-    /// Snapshot 5-minute buckets for runs finished over the last hour (healing missed ticks).
-    /// Schedule it every five minutes:
+    /// Store the 5-minute buckets of runs that finished in the last hour, rewriting ones a missed
+    /// tick left incomplete. Returns how many buckets it wrote. To run it every five minutes,
+    /// schedule [`crate::alerts::tick`], which calls it and then checks alerts (alerts stay off
+    /// until they are enabled in Settings):
     ///
-    /// ```ignore
-    /// schedule.call(workflow_lens::metrics::snapshot).every_five_minutes();
+    /// ```no_run
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+    /// });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`snapshot_since`].
     pub async fn snapshot() -> laravel::Result<usize> {
         snapshot_since(Timestamp::now() - SignedDuration::from_hours(1)).await
     }
 
-    /// Snapshot 5-minute buckets for all finished runs since `since`.
+    /// Store the 5-minute buckets of runs that finished since `since`. Returns how many it wrote;
+    /// 0 when the table isn't installed.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the runs can't be read or a bucket can't be written.
     pub async fn snapshot_since(since: Timestamp) -> laravel::Result<usize> {
         if !installed().await? {
             return Ok(0);
@@ -563,10 +614,10 @@ mod store {
                 continue;
             };
             let values = db::values! {
-                total: p.total as i64,
-                completed: p.completed as i64,
-                failed: p.failed as i64,
-                cancelled: p.cancelled as i64,
+                total: to_i64(p.total),
+                completed: to_i64(p.completed),
+                failed: to_i64(p.failed),
+                cancelled: to_i64(p.cancelled),
                 p95_ms: p.p95_ms,
             };
             let insert = values
@@ -631,8 +682,6 @@ mod store {
                 .pluck("workflow")
                 .await?;
             let mut workflows: BTreeSet<String> = names.into_iter().collect();
-
-            type PointTuple = (Timestamp, String, i64, i64, i64, i64, i64);
             let rows: Vec<PointTuple> = db::table(METRICS_TABLE)
                 .select([
                     "bucket",
@@ -658,10 +707,10 @@ mod store {
                         |(bucket, wf, total, completed, failed, cancelled, p95_ms)| MetricPoint {
                             bucket: bucket.to_string(),
                             workflow: wf,
-                            total: total.max(0) as u64,
-                            completed: completed.max(0) as u64,
-                            failed: failed.max(0) as u64,
-                            cancelled: cancelled.max(0) as u64,
+                            total: total.max(0).unsigned_abs(),
+                            completed: completed.max(0).unsigned_abs(),
+                            failed: failed.max(0).unsigned_abs(),
+                            cancelled: cancelled.max(0).unsigned_abs(),
                             p95_ms: p95_ms.max(0),
                         },
                     )

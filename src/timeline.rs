@@ -6,13 +6,17 @@ use serde::Serialize;
 
 use crate::source::{RunRow, StepRow};
 
+/// One Gantt bar: an entry of the run placed on the run's time axis.
 #[derive(Debug, Serialize)]
 pub struct Bar {
+    /// The entry.
     #[serde(flatten)]
     pub step: StepRow,
     /// Position and size on the run's time axis, in percent.
     pub offset: f64,
+    /// Width on the time axis, in percent.
     pub width: f64,
+    /// How long the entry took, readable.
     pub duration: String,
     /// What an unfinished entry is doing: sleep countdown, wait time or retry backoff.
     pub state: Option<String>,
@@ -20,24 +24,32 @@ pub struct Bar {
     pub active: bool,
 }
 
+/// A reference entry this run hasn't reached.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Upcoming {
+    /// `step`, `sleep` or `wait`.
     pub kind: String,
+    /// The entry's name.
     pub name: String,
 }
 
+/// How far a run is along the path of its workflow's newest completed run.
 #[derive(Debug, Serialize)]
 pub struct Path {
     /// Reference entries this run has completed.
     pub done: usize,
+    /// Entries in the reference path.
     pub total: usize,
     /// Reference entries this run has not reached.
     pub upcoming: Vec<Upcoming>,
 }
 
+/// A run's timeline.
 #[derive(Debug, Serialize)]
 pub struct Timeline {
+    /// One bar per recorded entry, in order.
     pub bars: Vec<Bar>,
+    /// Progress against the reference path, when there is one.
     pub path: Option<Path>,
     /// Whether the run can still change, so the page should keep refreshing.
     pub live: bool,
@@ -45,10 +57,15 @@ pub struct Timeline {
     pub span: String,
 }
 
+/// Whether a run with this status can still change.
+#[must_use]
 pub fn is_live(status: &str) -> bool {
     matches!(status, "pending" | "running" | "waiting")
 }
 
+/// Lay out a run's entries as bars, and compare them with `reference` (the entries of the
+/// workflow's newest completed run), as of `now`.
+#[must_use]
 pub fn build(
     run: &RunRow,
     steps: Vec<StepRow>,
@@ -68,7 +85,8 @@ pub fn build(
         let finished = parse(&run.finished_at).or(latest_step).unwrap_or(now);
         latest_step.map_or(finished, |t| finished.max(t))
     };
-    let total = (end - start).as_millis().max(1) as f64;
+    let total_ms = millis(end - start).max(1);
+    let total = total_ms as f64;
 
     let path = reference
         .filter(|reference| !reference.is_empty())
@@ -84,7 +102,7 @@ pub fn build(
             let active = live && unfinished;
             let state = active.then(|| state(&step, from, parse(&step.wake_at), now));
             Bar {
-                duration: human((to - from).as_millis() as i64),
+                duration: human(millis(to - from)),
                 offset: round(offset),
                 width: round(width),
                 state,
@@ -97,7 +115,7 @@ pub fn build(
         bars,
         path,
         live,
-        span: human(total as i64),
+        span: human(total_ms),
     }
 }
 
@@ -106,8 +124,8 @@ fn round(value: f64) -> f64 {
 }
 
 fn state(step: &StepRow, since: Timestamp, wake: Option<Timestamp>, now: Timestamp) -> String {
-    let waited = human((now - since).as_millis() as i64);
-    let until = wake.map(|wake| (wake - now).as_millis() as i64);
+    let waited = human(millis(now - since));
+    let until = wake.map(|wake| millis(wake - now));
     match step.kind.as_str() {
         "sleep" => match until {
             Some(ms) if ms > 0 => format!("Sleeping · wakes in {}", human(ms)),
@@ -190,7 +208,24 @@ fn compare(steps: &[StepRow], reference: &[StepRow]) -> Path {
     }
 }
 
+/// Whole milliseconds in `span`, saturating at the `i64` range (about 292 million years).
+#[must_use]
+pub fn millis(span: jiff::SignedDuration) -> i64 {
+    i64::try_from(span.as_millis()).unwrap_or(if span.is_negative() {
+        i64::MIN
+    } else {
+        i64::MAX
+    })
+}
+
+/// Saturating conversion for counts that a database stores as signed integers.
+#[must_use]
+pub fn to_i64(count: impl TryInto<i64>) -> i64 {
+    count.try_into().unwrap_or(i64::MAX)
+}
+
 /// A duration a person can read: `420ms`, `4.2s`, `3m 05s`, `2h 05m`, `2d 3h`.
+#[must_use]
 pub fn human(ms: i64) -> String {
     let ms = ms.max(0);
     let s = ms / 1000;

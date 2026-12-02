@@ -154,16 +154,12 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
     let panel = PANEL.get().expect("mount ran before the first request");
     let prefix = panel.base_path();
     let path = request.path().strip_prefix(prefix).unwrap_or("/");
-    let query = request
-        .uri()
-        .query()
-        .map(|q| {
-            q.split('&')
-                .filter_map(|p| p.split_once('='))
-                .map(|(k, v)| (decode(k), decode(v)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let query = request.uri().query().map_or_default(|q| {
+        q.split('&')
+            .filter_map(|p| p.split_once('='))
+            .map(|(k, v)| (decode(k), decode(v)))
+            .collect()
+    });
     let resp = panel
         .handle(Req {
             method: request.method().to_string(),
@@ -212,6 +208,7 @@ fn decode(text: &str) -> String {
 /// Reads the workflow tables. The framework's `Store::list` can't be called from outside it (its
 /// `Filter` is `#[non_exhaustive]` with no constructor), so listing queries the tables directly.
 /// Run detail goes through the public `workflow::find`, which works with any store.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DbSource;
 
 pub(crate) type RunTuple = (
@@ -302,6 +299,10 @@ struct Advance {
 impl laravel::queue::Job for Advance {
     const NAME: &'static str = "laravel.workflow.advance.v1";
 
+    #[allow(
+        clippy::unused_async_trait_impl,
+        reason = "the trait method is async; this stand-in never awaits"
+    )]
     async fn handle(self, _: &laravel::queue::Attempt) -> laravel::Result<()> {
         Err(laravel::Error::msg(
             "workflow-lens: the framework no longer handles `laravel.workflow.advance.v1`",
@@ -385,26 +386,26 @@ impl Source for DbSource {
                 finished_at: text(&json, "finished_at"),
                 waiting_for: info.waiting_for().map(str::to_owned).collect(),
             };
-            let steps = json["steps"]
-                .as_array()
-                .map(|steps| {
-                    steps
-                        .iter()
-                        .map(|s| StepRow {
-                            kind: text(s, "kind").unwrap_or_default(),
-                            name: text(s, "name").unwrap_or_default(),
-                            status: text(s, "status").unwrap_or_default(),
-                            tries: s["tries"].as_u64().unwrap_or(0) as u32,
-                            output: text(s, "output"),
-                            error: text(s, "error"),
-                            wake_at: text(s, "wake_at"),
-                            started_at: text(s, "started_at"),
-                            finished_at: text(s, "finished_at"),
-                            timed_out: s["timed_out"].as_bool().unwrap_or(false),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let steps = json["steps"].as_array().map_or_default(|steps| {
+                steps
+                    .iter()
+                    .map(|s| StepRow {
+                        kind: text(s, "kind").unwrap_or_default(),
+                        name: text(s, "name").unwrap_or_default(),
+                        status: text(s, "status").unwrap_or_default(),
+                        tries: s["tries"]
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .unwrap_or(0),
+                        output: text(s, "output"),
+                        error: text(s, "error"),
+                        wake_at: text(s, "wake_at"),
+                        started_at: text(s, "started_at"),
+                        finished_at: text(s, "finished_at"),
+                        timed_out: s["timed_out"].as_bool().unwrap_or(false),
+                    })
+                    .collect()
+            });
             Ok(Some((run, steps)))
         })
     }
@@ -449,7 +450,7 @@ impl Source for DbSource {
     }
 
     /// The framework's advance job is private, so this dispatches a stand-in with the same name and
-    /// data (see [`Advance`]).
+    /// data, which the worker runs with the framework's own handler.
     fn requeue(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
         let id = id.parse::<RunId>();
         Box::pin(async move {

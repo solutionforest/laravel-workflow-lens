@@ -1,0 +1,4 @@
+# Tests may unwrap: a panic there is a clear test failure.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true

@@ -7,23 +7,32 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::rules::AlertSettings;
 
+/// One notification to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
     /// Stable deduplication / cooldown key (`failure_spike`, `overdue`, `heartbeat_stale`).
     pub key: String,
+    /// One-line summary, used as the Slack headline and email subject.
     pub title: String,
+    /// What happened and what to check.
     pub body: String,
 }
 
+/// The figures alert rules are evaluated against.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
+    /// Runs that finished in the evaluation window.
     pub finished_runs: u64,
+    /// Of those, runs that failed.
     pub failed_runs: u64,
+    /// Unfinished runs past the overdue grace period.
     pub overdue_runs: usize,
+    /// When `workflow:recover` last reported success, if it ever did.
     pub last_recover: Option<Timestamp>,
 }
 
 /// Evaluate alert rules against `snapshot`, suppressing keys still inside their cooldown window.
+#[must_use]
 pub fn evaluate(
     snapshot: &Snapshot,
     settings: &AlertSettings,
@@ -130,9 +139,15 @@ mod delivery {
 
     /// Snapshot metrics and evaluate alert rules in one scheduled call:
     ///
-    /// ```ignore
-    /// schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+    /// ```no_run
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+    /// });
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails if the snapshot or the alert check fails; see [`check`].
     pub async fn tick() -> laravel::Result<()> {
         metrics::snapshot().await?;
         check().await?;
@@ -140,12 +155,21 @@ mod delivery {
     }
 
     /// Evaluate and deliver alerts using the currently loaded dashboard settings.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the database can't be read, or a channel couldn't deliver an alert. Every
+    /// channel is still tried; the error lists the ones that failed.
     pub async fn check() -> laravel::Result<Vec<Alert>> {
         let settings = active_settings();
         check_with(&settings.alerts).await
     }
 
     /// Evaluate and deliver alerts using explicit [`AlertSettings`].
+    ///
+    /// # Errors
+    ///
+    /// As [`check`].
     pub async fn check_with(settings: &AlertSettings) -> laravel::Result<Vec<Alert>> {
         if !settings.enabled {
             return Ok(Vec::new());
@@ -243,7 +267,7 @@ mod delivery {
             match posted {
                 Ok(response) if response.successful() => delivered = true,
                 Ok(response) => {
-                    errors.push(format!("Slack webhook answered {}", response.status()))
+                    errors.push(format!("Slack webhook answered {}", response.status()));
                 }
                 Err(_) => errors.push("Slack webhook could not be reached".to_owned()),
             }

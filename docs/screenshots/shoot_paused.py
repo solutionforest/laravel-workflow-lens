@@ -1,5 +1,6 @@
 """Paused-board screenshots from the example app. Run from examples/app with a fresh database after
 `serve --port=8123` and read-only off. Takes over two minutes: it waits past the overdue grace period."""
+import os
 import sqlite3
 import subprocess
 import time
@@ -7,7 +8,7 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-HOST = "http://127.0.0.1:8123"
+HOST = os.environ.get("LENS_HOST", "http://127.0.0.1:8123")
 BASE = HOST + "/workflows"
 APP = "./target/debug/workflow-lens-example-app"
 OUT = "../../docs/screenshots"

@@ -3,17 +3,22 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
+/// What a matching rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    /// Let the request through.
     Allow,
+    /// Refuse it with 403.
     Deny,
 }
 
 /// One access rule. `cidr` is an address (`10.0.0.5`) or network (`10.0.0.0/8`, `::1/128`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
+    /// What happens to a matching request.
     pub action: Action,
+    /// An IP (`10.0.0.5`) or CIDR block (`10.0.0.0/8`, `::1/128`).
     pub cidr: String,
 }
 
@@ -91,13 +96,19 @@ impl Default for Settings {
     }
 }
 
+/// The outcome of checking an IP against the rules.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Access {
+    /// The request may continue.
     Allowed,
+    /// The request gets 403.
     Blocked,
 }
 
 impl Settings {
+    /// Check `ip` against the rules: the first match wins; with no match, allowed only when no
+    /// `allow` rule exists.
+    #[must_use]
     pub fn check(&self, ip: IpAddr) -> Access {
         for rule in &self.rules {
             if matches(&rule.cidr, ip) {
@@ -116,6 +127,7 @@ impl Settings {
 }
 
 /// Validate a rule's address text.
+#[must_use]
 pub fn parse_cidr(text: &str) -> Option<(IpAddr, u8)> {
     let (addr, bits) = match text.split_once('/') {
         Some((a, b)) => (a, Some(b.parse::<u8>().ok()?)),
@@ -133,7 +145,7 @@ fn matches(cidr: &str, ip: IpAddr) -> bool {
     };
     match (net, ip) {
         (IpAddr::V4(n), IpAddr::V4(i)) => {
-            mask(u32::from(n) as u128, u32::from(i) as u128, bits, 32)
+            mask(u128::from(u32::from(n)), u128::from(u32::from(i)), bits, 32)
         }
         (IpAddr::V6(n), IpAddr::V6(i)) => mask(u128::from(n), u128::from(i), bits, 128),
         (IpAddr::V6(n), IpAddr::V4(i)) => {
@@ -141,7 +153,7 @@ fn matches(cidr: &str, ip: IpAddr) -> bool {
         }
         (IpAddr::V4(n), IpAddr::V6(i)) => i
             .to_ipv4_mapped()
-            .is_some_and(|i| mask(u32::from(n) as u128, u32::from(i) as u128, bits, 32)),
+            .is_some_and(|i| mask(u128::from(u32::from(n)), u128::from(u32::from(i)), bits, 32)),
     }
 }
 

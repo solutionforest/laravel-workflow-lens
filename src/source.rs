@@ -6,10 +6,14 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
+/// A boxed future, so [`Source`] stays object safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// A source's result; the error is a message the page shows.
 pub type SourceResult<T> = Result<T, String>;
+/// A run and its recorded entries.
 pub type RunDetail = (RunRow, Vec<StepRow>);
 
+/// Every run status, in lifecycle order.
 pub const STATUSES: [&str; 6] = [
     "pending",
     "running",
@@ -19,31 +23,48 @@ pub const STATUSES: [&str; 6] = [
     "cancelled",
 ];
 
+/// One run, as lists and pages show it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RunRow {
+    /// The run's ID (a UUID).
     pub id: String,
+    /// The workflow's name.
     pub workflow: String,
+    /// One of [`STATUSES`].
     pub status: String,
+    /// Why the run failed or was cancelled.
     pub error: Option<String>,
+    /// When a sleeping or retrying run wakes (RFC 3339, UTC).
     pub wake_at: Option<String>,
+    /// When the run started (RFC 3339, UTC).
     pub created_at: String,
+    /// When the run ended (RFC 3339, UTC).
     pub finished_at: Option<String>,
     /// Tokens the run is waiting on (detail view only).
     #[serde(default)]
     pub waiting_for: Vec<String>,
 }
 
+/// One recorded entry of a run: a step, a sleep or a wait.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct StepRow {
+    /// `step`, `sleep` or `wait`.
     pub kind: String,
+    /// The entry's name (for a wait, its token).
     pub name: String,
+    /// The entry's status.
     pub status: String,
+    /// Attempts so far (steps only).
     pub tries: u32,
+    /// The step's JSON output, when kept.
     pub output: Option<String>,
+    /// The last attempt's error.
     pub error: Option<String>,
+    /// When the entry wakes or times out (RFC 3339, UTC).
     pub wake_at: Option<String>,
     /// When the run first reached the entry.
     pub started_at: Option<String>,
+    /// When the entry finished (RFC 3339, UTC).
     pub finished_at: Option<String>,
     /// A wait that ended without getting a value.
     pub timed_out: bool,
@@ -52,15 +73,19 @@ pub struct StepRow {
 /// An entry an unfinished run is stopped on.
 #[derive(Debug, Clone)]
 pub struct PausedEntry {
+    /// The paused run.
     pub run: RunRow,
+    /// The entry it is stopped on.
     pub step: StepRow,
 }
 
 /// The Paused board looks at the entries of at most this many of the newest paused runs.
 pub const PAUSED_LIMIT: usize = 500;
 
+/// The entries paused runs are stopped on.
 #[derive(Debug, Default)]
 pub struct Paused {
+    /// Newest runs first.
     pub entries: Vec<PausedEntry>,
     /// There were more runs than [`PAUSED_LIMIT`].
     pub capped: bool,
@@ -69,13 +94,18 @@ pub struct Paused {
 /// A failed run and the step it failed at.
 #[derive(Debug, Clone)]
 pub struct Failure {
+    /// The failed run.
     pub run: RunRow,
+    /// The step it failed at, if recorded.
     pub step: Option<String>,
+    /// That step's error, if recorded.
     pub error: Option<String>,
 }
 
+/// The newest failed runs.
 #[derive(Debug, Default)]
 pub struct Failures {
+    /// Newest first.
     pub failures: Vec<Failure>,
     /// There were more failed runs than [`WORKFLOW_SAMPLE`].
     pub capped: bool,
@@ -84,51 +114,79 @@ pub struct Failures {
 /// One operator action to remember.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEntry {
+    /// The run acted on.
     pub run_id: String,
+    /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
+    /// Who asked: the client IP.
     pub actor_ip: String,
+    /// What the action changed, e.g. the failed step a retry cleared.
     pub detail: Option<String>,
 }
 
+/// One audit log line, as the run page shows it.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditRow {
+    /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
+    /// Who asked: the client IP.
     pub actor_ip: Option<String>,
+    /// What the action changed.
     pub detail: Option<String>,
+    /// When (RFC 3339, UTC).
     pub created_at: String,
 }
 
+/// Which runs to list.
 #[derive(Debug, Clone, Default)]
 pub struct RunQuery {
+    /// Only runs with this status.
     pub status: Option<String>,
+    /// Only runs of this workflow.
     pub workflow: Option<String>,
+    /// At most this many runs.
     pub limit: usize,
 }
 
+/// A run history search: filters, dates, text and paging.
 #[derive(Debug, Clone)]
 pub struct HistoryQuery {
+    /// Status, workflow and page size.
     pub runs: RunQuery,
+    /// Runs started on or after this UTC date.
     pub from: Option<Date>,
+    /// Runs started on or before this UTC date.
     pub through: Option<Date>,
+    /// Matches run IDs, attribute names and attribute values; empty matches all.
     pub search: String,
+    /// Runs to skip, for paging.
     pub offset: usize,
 }
 
+/// A run in the history: live, or an archived summary.
 #[derive(Debug, Serialize)]
 pub struct HistoryRow {
+    /// The run.
     #[serde(flatten)]
     pub run: RunRow,
     /// Available for runs whose original record has been pruned.
     pub archived_steps: Option<i64>,
 }
 
+/// Outcomes and timing for one workflow.
 #[derive(Debug, Serialize)]
 pub struct WorkflowSummary {
+    /// The workflow's name.
     pub workflow: String,
+    /// Runs in the sample.
     pub total: usize,
+    /// Completed runs as a percentage of finished runs.
     pub success_rate: Option<f64>,
+    /// Average start-to-finish time of finished runs, in milliseconds.
     pub average_ms: Option<f64>,
+    /// 95th percentile start-to-finish time, in milliseconds.
     pub p95_ms: Option<i64>,
+    /// When a run last failed (RFC 3339, UTC).
     pub latest_failure: Option<String>,
 }
 
@@ -150,7 +208,7 @@ impl WorkflowStats {
         }
         if let Some(finished) = finished {
             self.durations
-                .push((finished - created).as_millis().max(0) as i64);
+                .push(crate::timeline::millis(finished - created).max(0));
             if status == "failed" {
                 self.latest_failure = self.latest_failure.max(Some(finished));
             }
@@ -176,18 +234,28 @@ impl WorkflowStats {
 /// One 5-minute metrics bucket for a workflow (or `"*"` for all workflows).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct MetricPoint {
+    /// The bucket's start (RFC 3339, UTC).
     pub bucket: String,
+    /// The workflow, or `"*"` for all of them.
     pub workflow: String,
+    /// Runs that finished in the bucket.
     pub total: u64,
+    /// Of those, completed.
     pub completed: u64,
+    /// Of those, failed.
     pub failed: u64,
+    /// Of those, cancelled.
     pub cancelled: u64,
+    /// 95th percentile start-to-finish time, in milliseconds.
     pub p95_ms: i64,
 }
 
+/// Trend buckets for a window.
 #[derive(Debug, Default)]
 pub struct MetricSeries {
+    /// Oldest bucket first.
     pub points: Vec<MetricPoint>,
+    /// Every workflow with data, for the filter.
     pub workflows: Vec<String>,
     /// True when read from persisted `workflow_lens_metrics` snapshots.
     pub from_snapshots: bool,
@@ -196,6 +264,9 @@ pub struct MetricSeries {
 /// The Workflows page summarizes at most this many of the newest runs, so one page load stays bounded.
 pub const WORKFLOW_SAMPLE: usize = 10_000;
 
+/// What the dashboard reads and does. `laravel::DbSource` (with the `laravel` feature) implements it over Laravel
+/// Rust's workflow tables; tests implement it over fixtures. Defaults cover what can be derived
+/// from the required methods.
 pub trait Source: Send + Sync + 'static {
     /// Newest first.
     fn runs(&self, query: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>>;
@@ -240,6 +311,7 @@ pub trait Source: Send + Sync + 'static {
         })
     }
 
+    /// Outcomes and timing per workflow, over the newest [`WORKFLOW_SAMPLE`] runs.
     fn workflows(&self) -> BoxFuture<'_, SourceResult<Vec<WorkflowSummary>>> {
         Box::pin(async move {
             let mut stats = BTreeMap::<String, WorkflowStats>::new();
@@ -265,10 +337,12 @@ pub trait Source: Send + Sync + 'static {
         })
     }
 
+    /// The archived summary of a run whose original record was pruned. `None` without history.
     fn archived_run(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<HistoryRow>>> {
         Box::pin(async { Ok(None) })
     }
 
+    /// A run and its entries; `None` when the store has no such run.
     fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>>;
     /// The entries of the newest completed run of `workflow` other than `exclude`: the path a run
     /// is expected to follow. `None` when there is no such run (yet, or any more).

@@ -12,6 +12,10 @@ const TABLE: &str = "workflow_lens_audit";
 const HEARTBEAT: &str = "heartbeat";
 
 /// Create the audit table. Call from an application migration.
+///
+/// # Errors
+///
+/// Fails if the schema can't be read or the table can't be created.
 pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
     if !connection.schema().has_table(TABLE).await? {
         connection
@@ -33,10 +37,18 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
 
 /// Note that `workflow:recover` just succeeded. Hook it to the schedule:
 ///
-/// ```ignore
-/// schedule.command("workflow:recover").every_five_minutes()
-///     .on_success(workflow_lens::audit::record_recover);
+/// ```no_run
+/// laravel::Application::configure().with_schedule(|schedule, _| {
+///     schedule
+///         .command("workflow:recover")
+///         .every_five_minutes()
+///         .on_success(workflow_lens::audit::record_recover);
+/// });
 /// ```
+///
+/// # Errors
+///
+/// Fails if the audit table can't be written.
 pub async fn record_recover(_: Event<TaskResult>) -> laravel::Result<()> {
     if !installed().await? {
         return Ok(());

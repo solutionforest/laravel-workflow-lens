@@ -1,6 +1,8 @@
+//! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
+#![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use workflow_lens::source::{AuditEntry, BoxFuture, RunDetail, SourceResult};
+use workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
 use workflow_lens::*;
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -56,6 +58,14 @@ impl Source for Fake {
             .find(|r| r.id == id)
             .cloned()
             .map(|r| (r, vec![step]));
+        Box::pin(async move { Ok(found) })
+    }
+    /// `pruned-1` is a run Laravel pruned; only its history summary is left.
+    fn archived_run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<HistoryRow>>> {
+        let found = (id == "pruned-1").then(|| HistoryRow {
+            run: row("pruned-1", "order", "failed"),
+            archived_steps: Some(2),
+        });
         Box::pin(async move { Ok(found) })
     }
     fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
@@ -830,4 +840,16 @@ async fn alert_settings_refuse_plain_http_webhooks_and_bad_recipients() {
         assert!(r.body.contains(said), "{field}={value:?}: {}", r.body);
     }
     assert!(!p.settings().alerts.enabled);
+}
+
+#[tokio::test]
+async fn archived_run_page_renders_its_summary() {
+    let r = panel().handle(get("/runs/pruned-1", "127.0.0.1")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("Recorded steps"), "{}", r.body);
+    assert!(!r.body.contains(">Retry<"), "archived runs have no actions");
+    assert_eq!(
+        panel().handle(get("/runs/nope", "127.0.0.1")).await.status,
+        404
+    );
 }
