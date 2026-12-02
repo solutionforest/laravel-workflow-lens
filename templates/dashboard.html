@@ -2,5 +2,6 @@
 <section class="head"><p class="eyebrow">Overview</p><h1>Dashboard</h1>
 <p class="sub">The health of your durable workflows: what is running, what is paused, and what needs you.</p></section>
 {% if paused %}<section class="section"><div class="notice" style="margin:0">The dashboard is turned off. Turn it back on in <a class="link" href="{{ base }}/settings">Settings</a>.</div></section>{% endif %}
-<div hx-get="{{ base }}/partials/stats" hx-trigger="every 3s" hx-swap="innerHTML">{% include "stats.html" %}</div>
+{% if note %}<section class="section"><div class="notice" style="margin:0">{{ note }}</div></section>{% endif %}
+<div hx-disinherit="*" hx-get="{{ base }}/partials/stats" hx-trigger="every 3s" hx-swap="innerHTML">{% include "stats.html" %}</div>
 {% endblock %}

@@ -139,6 +139,13 @@ async fn onboard(mail_down: bool, tries: u32, nap_seconds: i64) -> laravel::Resu
 fn main() -> ExitCode {
     Application::configure()
         .with_events(|events, _| workflow_lens::history::listen(events))
+        .with_schedule(|schedule, _| {
+            // The heartbeat lets the dashboard say when recover last ran.
+            schedule
+                .command("workflow:recover")
+                .every_minute()
+                .on_success(workflow_lens::audit::record_recover);
+        })
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_routing(|routing, _| {
             // `routes`, not `web`: the dashboard guards its own writes, so no session or CSRF

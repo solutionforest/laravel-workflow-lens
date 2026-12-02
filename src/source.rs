@@ -66,6 +66,38 @@ pub struct Paused {
     pub capped: bool,
 }
 
+/// A failed run and the step it failed at.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub run: RunRow,
+    pub step: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Failures {
+    pub failures: Vec<Failure>,
+    /// There were more failed runs than [`WORKFLOW_SAMPLE`].
+    pub capped: bool,
+}
+
+/// One operator action to remember.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub run_id: String,
+    pub action: String,
+    pub actor_ip: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditRow {
+    pub action: String,
+    pub actor_ip: Option<String>,
+    pub detail: Option<String>,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RunQuery {
     pub status: Option<String>,
@@ -240,6 +272,57 @@ pub trait Source: Send + Sync + 'static {
             }
         })
     }
+    /// The newest failed runs with their failed step.
+    fn failures(&self) -> BoxFuture<'_, SourceResult<Failures>> {
+        Box::pin(async move {
+            let mut runs = self
+                .runs(RunQuery {
+                    status: Some("failed".into()),
+                    workflow: None,
+                    limit: WORKFLOW_SAMPLE + 1,
+                })
+                .await?;
+            let capped = runs.len() > WORKFLOW_SAMPLE;
+            runs.truncate(WORKFLOW_SAMPLE);
+            let mut failures = Vec::new();
+            for run in runs {
+                let failed = self
+                    .run(&run.id)
+                    .await?
+                    .and_then(|(_, steps)| steps.into_iter().find(|step| step.status == "failed"));
+                let (step, error) = failed.map_or((None, None), |s| (Some(s.name), s.error));
+                failures.push(Failure { run, step, error });
+            }
+            Ok(Failures { failures, capped })
+        })
+    }
+
+    /// Queue the job that advances a run now. `Ok(false)`: this source cannot, so
+    /// `workflow:recover` has to pick it up.
+    fn requeue(&self, _id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// IDs of running runs whose worker lease has run out.
+    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Remember an operator action. Does nothing where there is nowhere to keep it.
+    fn audit(&self, _entry: AuditEntry) -> BoxFuture<'_, SourceResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Oldest first.
+    fn audit_log(&self, _run_id: &str) -> BoxFuture<'_, SourceResult<Vec<AuditRow>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// When `workflow:recover` last reported success, if the app reports it.
+    fn last_recover(&self) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The pending entries of waiting and pending runs.
     fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
         Box::pin(async move {

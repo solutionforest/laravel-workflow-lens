@@ -9,6 +9,7 @@
 </div>{% endif %}</div></section>
 <section class="section">
 {% if note %}<div class="notice">{{ note }}</div>{% endif %}
+{% if lost %}<div class="notice err"><b>Lease lost.</b> The worker running this run stopped renewing its lease and may have crashed. It continues when a worker claims it again.</div>{% endif %}
 {% if run.error %}<div class="notice{% if run.status == "failed" %} err{% endif %}">{{ run.error }}</div>{% endif %}
 <div class="facts"><div><span class="k">Run ID</span><span class="mono">{{ run.id }}</span></div>
 <div><span class="k">Started (UTC)</span>{{ run.created_at[:19]|replace("T", " ") }}</div>
@@ -16,6 +17,9 @@
 {% if timeline is defined and timeline.path %}<div><span class="k">Expected path</span>{{ timeline.path.done }} of {{ timeline.path.total }} done</div>{% endif %}
 {% if archived %}<div><span class="k">Recorded steps</span>{{ archived_steps }}</div>{% endif %}</div>
 </section>
+{% if log %}<section class="section"><h2>Recovery log <span class="count">{{ log|length }}</span></h2><div class="panel"><table><thead><tr><th>When (UTC)</th><th>Action</th><th>From IP</th><th>Detail</th></tr></thead><tbody>
+{% for a in log %}<tr><td class="when">{{ a.created_at[:19]|replace("T", " ") }}</td><td><b>{{ a.action }}</b></td><td class="mono">{{ a.actor_ip or "" }}</td><td>{{ a.detail or "" }}</td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
 {% if archived %}
 <section class="section"><h2>Archived summary</h2><p class="muted" style="margin:0">Laravel pruned the original run, so its timeline and payloads are gone. This summary stays in the history table.</p></section>
 {% else %}

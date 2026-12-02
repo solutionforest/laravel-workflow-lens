@@ -20,6 +20,7 @@ workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", featu
 ```
 
 ## Screens
+- **Failures**: see [Failures and recovery](#failures-and-recovery).
 - **Dashboard**: counts per status over the latest 1000 runs, plus a red banner and list for [overdue runs](#paused-board-and-overdue-runs). Refreshes every 3 seconds.
 - **Workflows**: run totals, success rate, average and p95 elapsed duration, and latest failure by workflow. Select a workflow to open its run history.
 - **Runs**: newest first, 50 per page. Filter by status, workflow name, and inclusive UTC start dates. Search by full or partial run ID, attribute name, or attribute value.
@@ -33,14 +34,34 @@ Each entry has a bar showing when it ran, with its duration and tries. Unfinishe
 
 **Expected path**: the latest completed run of the same workflow is the reference. Entries this run has not reached are greyed (`expected`, or `not run` once the run ends). A run that branches differently may not follow it, and there is no reference until one run completes, or after it is pruned.
 
-Limits that come from the framework: a step is recorded only when it returns, fails or schedules a retry, so a step that is executing right now has no bar yet. `workflow::find` does not expose step output. A manual Retry deletes the failed step's record, so its earlier attempts leave the timeline.
+Limits that come from the framework: a step is recorded only when it returns, fails or schedules a retry, so a step that is executing right now has no bar yet. `workflow::find` does not expose step output. A manual Retry deletes the failed step's record, so its earlier attempts leave the timeline (the [recovery log](#failures-and-recovery) keeps a summary).
 
 ## Paused board and overdue runs
 **Paused** (`/workflows/paused`) shows what unfinished runs are stopped on, in three tabs: **Sleeping** (soonest wake first), **Waiting for token** (longest first, with the timeout and a Resume form unless read-only) and **Backoff** (failed attempts, next try, last error). It covers the 500 newest paused runs and refreshes every 3 seconds, except while you type a resume value.
 
-A run is **overdue** when, for more than a minute, its wake time has passed, its running worker's lease has been expired, or a resumed wait has not been advanced. Dashboard and Paused then show a red banner (the list stops at 50). The usual cause is a stopped queue worker or no scheduled `workflow:recover`. The dashboard cannot tell which, and it does not check the scheduler itself.
+A run is **overdue** when, for more than a minute, its wake time has passed, its running worker's lease has been expired, or a resumed wait has not been advanced. Dashboard and Paused then show a red banner (the list stops at 50). The usual cause is a stopped queue worker or no scheduled `workflow:recover`. The dashboard cannot tell which; see the heartbeat below.
 
 If your app renames the waits table, set `Config.waits_table`.
+
+## Failures and recovery
+- **Failures** (`/workflows/failures`) groups failed runs by workflow, failed step and exact error text (newest 10,000). An error that contains an ID forms its own group. **Retry group** retries up to 200 of its runs.
+- **Recover overdue** queues an advance job for each overdue run (any queue driver; up to 50 per click). Clicking twice queues duplicate jobs; the run's lease lets only one advance it at a time.
+- **Lease lost** marks a running run whose worker lease has expired.
+- **Recovery log**: each retry, cancel, resume and recover is kept with the client IP, and a retry keeps what the deleted step had said. Resume values are not stored. Behind a proxy, configure trusted proxies or the IP is the proxy's.
+- **Heartbeat**: report successful recover runs and the banner says when the last one was; older than 15 minutes raises a notice.
+
+Add the audit table with a migration (without it the dashboard works and records nothing):
+
+```rust
+// database/migrations/..._create_workflow_lens_audit.rs
+pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    workflow_lens::audit::migrate(connection).await
+}
+
+// in your schedule
+schedule.command("workflow:recover").every_five_minutes()
+    .on_success(workflow_lens::audit::record_recover);
+```
 
 ## Retained run history
 
@@ -69,11 +90,11 @@ Rules are evaluated top to bottom and the first match wins. If any `allow` rule 
 Actions are disabled while **read-only** is on, which is the default; turn it off in Settings. Every action is also checked against the IP rules and needs the `HX-Request` header.
 
 - **Cancel** and **Resume** call the framework's public `workflow::cancel` and `workflow::resume`.
-- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted) using the query builder, because `Store::retry` and the queue dispatch are not public. The run is then picked up by `workflow:recover`, so schedule it: `schedule.command("workflow:recover").every_five_minutes();`. Until it runs, the run stays `pending`.
+- **Retry** makes the same two writes as the framework's `Store::retry` (failed run back to `pending` with `wake_at = now`, failed steps deleted), then queues the advance job at once on the run's own connection and queue, so `workflow:recover` isn't needed. The framework's advance job type is private, so the dashboard dispatches a stand-in with the same job name (`laravel.workflow.advance.v1`) and data through the public `laravel::queue::dispatch`. The worker runs the framework's own handler, on any queue driver. A test covers this. **Check it when you upgrade `laravel-rust`.** On the `sync` connection the run advances inside the request.
 - Bulk actions cover cancel and retry, up to 200 runs per request.
 
 ## Screenshots
-Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py`, `shoot_timeline.py` and `shoot_paused.py` regenerate them.
+Taken from [`examples/app`](examples/app), a real Laravel Rust app running real workflows. `docs/screenshots/shoot.py`, `shoot_timeline.py`, `shoot_paused.py` and `shoot_recovery.py` regenerate them.
 
 ### Dashboard
 ![Dashboard](docs/screenshots/1-dashboard.png)
@@ -96,6 +117,14 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ![Backoff](docs/screenshots/15-paused-backoff.png)
 ### Overdue banner
 ![Overdue](docs/screenshots/16-overdue-banner.png)
+### Failures
+![Failures](docs/screenshots/18-failures.png)
+### Recovery log
+![Recovery log](docs/screenshots/19-recovery-log.png)
+### Lease lost
+![Lease lost](docs/screenshots/20-lease-lost.png)
+### Recover overdue
+![Recover overdue](docs/screenshots/21-recover-overdue.png)
 ### A run waiting for input
 ![Waiting run](docs/screenshots/5-waiting-run.png)
 ### Settings
@@ -116,4 +145,4 @@ The UI follows the laravel.com look: an off-white page in one framed column, thi
 - Cross-site writes are blocked by requiring the `HX-Request` header on the settings POST.
 
 ## Not yet
-Metrics and charts are Phase 3. Verified against `examples/app` on SQLite only; MySQL and PostgreSQL are untested.
+Metrics, charts and notifications are Phase 7. Verified against `examples/app` on SQLite only; MySQL and PostgreSQL are untested.

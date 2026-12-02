@@ -2,6 +2,6 @@
 <section class="section"><h2>Runs by status <span class="live" style="margin-left:auto">Live · 3s</span></h2>
 <div class="cards">{% for s in stats %}<a class="card s-{{ s.name }}" href="{{ base }}/runs?status={{ s.name }}"><span class="label"><span class="dot"></span>{{ s.name }}</span><b>{{ s.count }}</b></a>{% endfor %}</div>
 <p class="faint" style="margin:14px 0 0;font-size:14px">Counts cover the latest {{ sample }} runs. Select a status to see those runs.</p></section>
-{% if overdue %}<section class="section"><h2>Overdue <span class="count">{{ overdue|length }}</span></h2>{% set runs = overdue %}{% include "rows.html" %}</section>{% endif %}
+{% if overdue %}<section class="section"><div class="row spread section-head"><h2>Overdue <span class="count">{{ overdue|length }}</span></h2>{% include "recover.html" %}</div>{% set runs = overdue %}{% include "rows.html" %}</section>{% endif %}
 <section class="section"><h2>Needs attention</h2>{% if failed %}{% set runs = failed %}{% include "rows.html" %}{% else %}<div class="panel empty">No failed runs.</div>{% endif %}</section>
 <section class="section"><h2>Recent runs</h2>{% set runs = recent %}{% include "rows.html" %}</section>
