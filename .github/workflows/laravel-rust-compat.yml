@@ -1,0 +1,120 @@
+name: Laravel Rust compatibility
+
+on:
+  schedule:
+    # Check every 3 hours for new `laravel-rust` releases and verify compatibility.
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: laravel-rust-compat
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  check:
+    name: check latest laravel-rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Check latest laravel-rust version on crates.io
+        id: version
+        run: |
+          PINNED=$(grep -E '^laravel-rust\s*=' Cargo.toml | sed -E 's/.*version\s*=\s*"([^"]+)".*/\1/')
+          LATEST=$(curl -fsSL -A "workflow-lens-compat-check (https://github.com/solutionforest/workflow-lens)" \
+            https://crates.io/api/v1/crates/laravel-rust \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["crate"]; print(d.get("max_stable_version") or d["newest_version"])')
+          echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          if [ "$PINNED" != "$LATEST" ]; then
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+            echo "New laravel-rust detected: $PINNED -> $LATEST"
+          else
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "laravel-rust is up to date at $PINNED"
+          fi
+
+      - name: Point workspace at latest laravel-rust when newer
+        if: steps.version.outputs.updated == 'true'
+        run: |
+          LATEST="${{ steps.version.outputs.latest }}"
+          python3 - "$LATEST" <<'PY'
+          import pathlib, re, sys
+          latest = sys.argv[1]
+          for path in ["Cargo.toml", "examples/cloud-demo/Cargo.toml"]:
+              p = pathlib.Path(path)
+              text = p.read_text()
+              text = re.sub(
+                  r'(laravel-rust"\s*,\s*version\s*=\s*")[^"]+(")',
+                  rf'\g<1>{latest}\g<2>',
+                  text,
+              )
+              text = re.sub(
+                  r'(laravel-rust\s*=\s*\{\s*version\s*=\s*")[^"]+(")',
+                  rf'\g<1>{latest}\g<2>',
+                  text,
+              )
+              p.write_text(text)
+          PY
+          cargo update -p laravel-rust
+          cargo update --manifest-path examples/cloud-demo/Cargo.toml -p laravel-rust
+
+      - name: Run clippy, rustdoc, and test suite
+        id: verify
+        continue-on-error: true
+        run: |
+          cargo clippy --all-targets --features sqlite
+          cargo doc --no-deps --features sqlite
+          cargo test --features sqlite
+          cargo test --manifest-path examples/cloud-demo/Cargo.toml
+
+      - name: Write job summary
+        if: always()
+        run: |
+          STATUS="PASS"
+          if [ "${{ steps.verify.outcome }}" != "success" ]; then
+            STATUS="FAIL"
+          fi
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Laravel Rust Compatibility Check
+
+          | Field | Value |
+          |---|---|
+          | Checked (UTC) | $(date -u '+%Y-%m-%d %H:%M:%S UTC') |
+          | Pinned in \`Cargo.toml\` | \`${{ steps.version.outputs.pinned }}\` |
+          | Latest on crates.io | \`${{ steps.version.outputs.latest }}\` |
+          | Newer upstream release | \`${{ steps.version.outputs.updated }}\` |
+          | Result | **${STATUS}** |
+          EOF
+
+      - name: Report incompatibility issue when a new laravel-rust release breaks checks
+        if: steps.version.outputs.updated == 'true' && steps.verify.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.version.outputs.latest }}
+          PINNED: ${{ steps.version.outputs.pinned }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="Compatibility alert: laravel-rust ${LATEST} breaks workflow-lens"
+          EXISTING=$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // ""')
+          if [ -z "$EXISTING" ]; then
+            gh issue create \
+              --title "$TITLE" \
+              --body "Automated 3-hour compatibility check detected a new \`laravel-rust\` release (\`${PINNED}\` → \`${LATEST}\`) that failed clippy/rustdoc/tests.\n\n- Workflow run: ${RUN_URL}"
+          fi
+
+      - name: Fail job if verification failed
+        if: steps.verify.outcome != 'success'
+        run: exit 1

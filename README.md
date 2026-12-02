@@ -1,151 +1,55 @@
-# Workflow Lens
+<p align="center">
+  <a href="https://solutionforest.github.io/workflow-lens/">
+    <img src="https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/cover.png" alt="Workflow Lens — Durable Workflow Dashboard for Laravel Rust" width="100%">
+  </a>
+</p>
 
-**A live observability and recovery dashboard for [Laravel Rust](https://github.com/laravel/rust) durable workflows.**
+<p align="center">
+  <a href="https://crates.io/crates/workflow-lens"><img src="https://img.shields.io/crates/v/workflow-lens.svg" alt="Crates.io"></a>
+  <a href="https://docs.rs/workflow-lens"><img src="https://docs.rs/workflow-lens/badge.svg" alt="docs.rs"></a>
+  <a href="https://github.com/solutionforest/workflow-lens/actions/workflows/ci.yml"><img src="https://github.com/solutionforest/workflow-lens/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/solutionforest/workflow-lens/actions/workflows/laravel-rust-compat.yml"><img src="https://github.com/solutionforest/workflow-lens/actions/workflows/laravel-rust-compat.yml/badge.svg" alt="Laravel Rust Compatibility"></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+"></a>
+  <a href="https://github.com/solutionforest/workflow-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+</p>
 
-Add one service provider to your Laravel Rust app and inspect every running, sleeping, waiting, and failed workflow at `/workflows` — with zero frontend build step and zero extra infrastructure.
-
-[Documentation](https://solutionforest.github.io/workflow-lens/) · [Interactive Cloud Demo](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo) · [Changelog](https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md) · [Contributing](https://github.com/solutionforest/workflow-lens/blob/main/CONTRIBUTING.md)
-
-![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/1-dashboard.png)
-
----
-
-## What Are Laravel Rust Workflows?
-
-Most HTTP requests finish in milliseconds, and most background jobs finish in seconds. Real business processes don't.
-
-Onboarding a customer spans days of timed follow-ups. Fulfilling an order has to retry a flaky payment gateway without double-charging. Approving an expense has to wait until a human clicks **Approve** three days later.
-
-Normally, you'd glue together cron jobs, status columns, retry tables, and ad-hoc recovery scripts. **Laravel Rust durable workflows** let you express those long-running processes as plain `async` Rust functions that survive crashes, server restarts, deploys, and week-long pauses.
-
-### What People Use Them For
-
-- **Customer onboarding & drip campaigns** — create accounts, wait 2 days, send follow-up emails.
-- **Checkout & order fulfillment** — reserve inventory, charge cards with automatic retries, and ship orders safely.
-- **Human-in-the-loop approvals** — pause a workflow on a durable token until a manager or webhook resumes it.
-- **Billing, webhooks & AI pipelines** — orchestrate multi-step external calls reliably across minutes, hours, or weeks.
-
-### Writing a Workflow
-
-A workflow looks like ordinary `async` Rust. Wrap side effects in `run.step(...)`, pause for time with `run.sleep(...)`, or wait for external input with `run.wait_for(...)`:
-
-```rust
-use laravel::queue::Queueable;
-use laravel::time::ToSpan;
-use laravel::workflow::{Run, workflow};
-
-#[derive(Queueable)]
-pub struct ApproveExpense {
-    pub expense_id: i64,
-}
-
-#[workflow(name = "expense.approval")]
-impl ApproveExpense {
-    async fn handle(self, run: &Run) -> laravel::Result<bool> {
-        // 1. Runs once; its result is saved to the database.
-        run.step("validate receipt", validate_receipt(self.expense_id)).await?;
-
-        // 2. Releases the worker immediately; resumes days later when approved.
-        let approved = run
-            .wait_for::<bool>(format!("expense.{}.approve", self.expense_id))
-            .await?;
-
-        // 3. Only runs after approval arrives.
-        if approved {
-            run.step("post reimbursement", post_payout(self.expense_id)).await?;
-            run.sleep(2.days()).await?;
-            run.step("send receipt email", send_receipt(self.expense_id)).await?;
-        }
-
-        Ok(approved)
-    }
-}
-```
-
-Start it from any controller or command — and resume it later from a webhook or admin action:
-
-```rust
-// Start a durable run
-ApproveExpense { expense_id: 42 }.start().await?;
-
-// Days later, when a manager approves it:
-laravel::workflow::resume(
-    laravel::workflow::Token::<bool>::new("expense.42.approve"),
-    true,
-).await?;
-```
-
-### How It Works Behind the Scenes
-
-There is no separate orchestration cluster. Everything runs on your existing database and queue worker:
-
-```text
-  Start run ──▶ Run step 1 ──▶ Save result in DB ──▶ Sleep / Wait (worker freed)
-                                                               │
-                                                Timer fires or token resumed
-                                                               │
-  Completed ◀── Run step 2 ◀── Replay (step 1 loaded from DB, never re-run)
-```
-
-1. **State lives in your database.** Laravel Rust stores runs, completed steps, and open wait tokens in `workflow_runs`, `workflow_steps`, and `workflow_waits`.
-2. **Finished steps are memoized.** Once `validate receipt` succeeds, its outcome is recorded. If the next step fails or the server restarts, `validate receipt` is never executed a second time.
-3. **Pauses cost zero worker capacity.** When a run hits `run.sleep(...)` or `run.wait_for(...)`, the worker exits immediately and picks up other jobs.
-4. **Resuming replays safely.** When the timer is due, a token is resumed, or a failed run is retried, a queue worker replays the function: completed steps return instantly from the database and execution picks up right at the next step.
+<p align="center">
+  <a href="https://solutionforest.github.io/workflow-lens/"><strong>Documentation</strong></a> ·
+  <a href="https://solutionforest.github.io/workflow-lens/#how-it-works">Interactive 3D Flowchart</a> ·
+  <a href="https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo">Laravel Cloud Demo</a> ·
+  <a href="https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md">Changelog</a>
+</p>
 
 ---
 
-## Why Workflow Lens Exists
+**Workflow Lens** is a Horizon-style observability and recovery dashboard for [Laravel Rust](https://github.com/laravel/rust) durable workflows.
 
-Laravel Rust gives you a rock-solid durable workflow engine. Once those workflows are running in production, you need answers fast:
+Laravel Rust durable workflows let you write long-running processes — onboarding drips, checkout retries, human approvals, billing pipelines — as plain `async` Rust functions that survive restarts, deploys, and multi-day pauses. **Workflow Lens** plugs in as a single service provider and gives you `/workflows` to inspect Gantt step timelines, sleeping/waiting runs, grouped failures, pure-SVG trends, Slack/email alerts, and Prometheus metrics — with zero frontend build step.
 
-- *What is running, sleeping, or waiting for approval right now?*
-- *Where did a run fail — and how does its path compare to a healthy run?*
-- *Did a queue worker stop, leaving runs overdue?*
-- *Which step is throwing the same payment timeout across 40 runs, and how do we retry them all safely?*
-
-**Workflow Lens** is the Horizon-style dashboard built specifically for Laravel Rust workflows. It compiles directly into your application binary (embedded templates, htmx, and self-hosted fonts — no Node build, no external CDN) and supports SQLite, PostgreSQL, MySQL 8, and MariaDB.
-
-| Screen | What it gives you |
-|---|---|
-| **Dashboard & Workflows** | Live status counts (3s refresh), per-workflow totals, success rates, average & p95 durations. |
-| **Runs & Gantt Timeline** | Searchable history (survives `workflow:prune`), time-scaled step bars, and expected-path comparison against the latest completed run. |
-| **Paused Board** | Dedicated tabs for **Sleeping**, **Waiting for token** (with inline Resume), and **Backoff**, plus red banners for overdue runs. |
-| **Failures & Recovery** | Automatic error grouping (ignoring IDs/numbers), bulk retry/cancel, one-click overdue recovery, and a full recovery audit log. |
-| **Metrics, Alerts & Prometheus** | Pure-SVG 5-minute throughput/failure/p95 charts, Slack & email alerts with cooldowns, and an opt-in `/workflows/metrics` endpoint. |
-| **Safe by Default** | Starts localhost-only and read-only, with hot-reloaded IP allow/deny rules (or immutable `ReadOnlySettings` for public demos). |
+> New to durable workflows? Walk through our interactive **[3D Flowchart Explainer](https://solutionforest.github.io/workflow-lens/#how-it-works)** on the documentation site.
 
 ---
 
-## Screenshots
+## Compatibility & Status
 
-### Gantt Run Timeline & Expected Path
-![Run Timeline](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/11-timeline-failed.png)
+| Workflow Lens | Laravel Rust | Rust MSRV | Verified Databases | Status |
+|---|---|---|---|---|
+| `0.2.x` | `0.1.4` | `1.99+` | SQLite, PostgreSQL 16, MySQL 8, MariaDB 10.11 | Pre-1.0 (checked every 3h) |
 
-### Paused Board (Sleeping, Waiting for Token, Backoff)
-![Paused Board](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/14-paused-waiting.png)
-
-### Failure Grouping & Recovery
-![Failures](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/18-failures.png)
-
-### Pure-SVG 5-Minute Metrics & Trends
-![Metrics](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/22-metrics-trends.png)
-
-> See all screens and walkthroughs in the **[Full Documentation](https://solutionforest.github.io/workflow-lens/)**.
+> **Production readiness:** Workflow Lens is tested across SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11, and a scheduled GitHub Action checks compatibility against new `laravel-rust` releases **every 3 hours**. Because `laravel-rust` itself is currently in `0.1.x`, Workflow Lens remains pre-1.0 and will be marked **production-ready** once `laravel-rust` confirms production readiness.
 
 ---
 
-## Installation
+## Quick Start
 
-Workflow Lens requires `laravel-rust` 0.1.4 with the database workflow store (`WORKFLOW_STORE=database`) and a running queue worker.
-
-Add the crate with the database feature matching your driver (`sqlite`, `postgres`, or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
+Add `workflow-lens` to `Cargo.toml` with your database feature (`sqlite`, `postgres`, or `mysql`; MariaDB uses `mysql` with a `mariadb://` URL):
 
 ```toml
 [dependencies]
 workflow-lens = { version = "0.2", features = ["postgres"] }
 ```
 
-Register the service provider in your `Application::configure()` builder:
+Register the service provider in `src/main.rs`:
 
 ```rust
 use laravel::Application;
@@ -160,7 +64,7 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
-Run migrations, start your queue worker and scheduler, and open **`/workflows`** (restricted to `localhost` by default):
+Run migrations, start your worker and scheduler, and open **`/workflows`** (restricted to `localhost` and read-only by default):
 
 ```shell
 ./app migrate
@@ -168,56 +72,27 @@ Run migrations, start your queue worker and scheduler, and open **`/workflows`**
 ./app schedule:work
 ```
 
-### What the Provider Registers
-
-| Component | What It Registers |
-|---|---|
-| **Routes** | The dashboard at `/workflows`. |
-| **Migrations** | The history, audit, metrics, and alerts tables, run automatically by your app's `migrate`. |
-| **Listeners** | Summarizes finished runs so their history survives `workflow:prune`. |
-| **Schedule** | Runs `workflow:recover` every minute (reporting its heartbeat to the dashboard) and runs the metrics and alerts tick every five minutes. |
-
-### Configuration
-
-Every option has a sensible default, so chain only what you want to override:
-
-```rust
-WorkflowLens::new()
-    .path("/ops/workflows")                     // Serve the dashboard at a custom path
-    .settings_path("/var/lib/app/lens.json")    // Store the settings file at a custom path
-    .without_recover_schedule()                 // Skip scheduling `workflow:recover`
-    .without_alerts_schedule()                  // Skip metric snapshots and alerts
-```
-
-Table names are read automatically from your workflow store configuration, so renamed tables require no extra setup. Access rules, read-only mode, and alert channels are configured live from the dashboard's **Settings** page.
-
-> **Going to production?** Read the **[Documentation Site](https://solutionforest.github.io/workflow-lens/)** for trusted reverse proxy setup, IP allow/deny rules, Slack & email alert configuration, Prometheus scraping, and MariaDB/PostgreSQL notes.
+See the **[Full Documentation](https://solutionforest.github.io/workflow-lens/)** for custom paths, reverse proxy setup (`trust_proxies`), IP rules, Slack/email alerts, Prometheus scraping, and manual wiring.
 
 ---
 
-## Interactive Demo
+## Preview
 
-Try Workflow Lens locally or deploy a public sandbox to **Laravel Cloud** in minutes:
+![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/1-dashboard.png)
 
-- **[`examples/cloud-demo`](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo)** — A security-hardened public demo built for **Laravel Cloud** (PostgreSQL or local SQLite). Trigger real onboarding, approval wait, payment failure, and 2-day sleep workflows with one click, watch them execute live on an interactive **3D Three.js flowchart**, and explore every Workflow Lens screen locked down with immutable `ReadOnlySettings`.
-  ```shell
-  cd examples/cloud-demo
-  cp .env.example .env
-  npm ci && npm run build
-  cargo run -- migrate
-  cargo run -- serve --port=8123
-  ```
-- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Minimal local playground with writable operator actions enabled so you can test retrying, canceling, resuming, and bulk recovery from `/workflows`.
+![Run Timeline & Expected Path](https://raw.githubusercontent.com/solutionforest/workflow-lens/main/docs/screenshots/11-timeline-failed.png)
+
+> See all screens (Paused Board, Failure Grouping, SVG Metrics, and Settings) in the **[Documentation](https://solutionforest.github.io/workflow-lens/)**.
 
 ---
 
-## Documentation & Links
+## Interactive Demos
 
-- **[Full Documentation (GitHub Pages)](https://solutionforest.github.io/workflow-lens/)** — Configuration, IP access rules, reverse proxies, alerts, Prometheus, database matrix, and production checklist.
-- **[Changelog](https://github.com/solutionforest/workflow-lens/blob/main/CHANGELOG.md)** — Release history.
-- **[Contributing](https://github.com/solutionforest/workflow-lens/blob/main/CONTRIBUTING.md)** — Local test matrix, clippy/rustdoc gates, and PR guidelines.
-- **[Security](https://github.com/solutionforest/workflow-lens/blob/main/SECURITY.md)** — Vulnerability reporting and threat model.
+- **[`examples/cloud-demo`](https://github.com/solutionforest/workflow-lens/tree/main/examples/cloud-demo)** — Security-hardened **Laravel Cloud** demo with one-click workflow triggers, a live **3D Three.js flowchart**, and immutable `ReadOnlySettings`.
+- **[`examples/app`](https://github.com/solutionforest/workflow-lens/tree/main/examples/app)** — Local writable playground for testing retries, cancellations, resumes, and bulk recovery.
+
+---
 
 ## License
 
-Workflow Lens is open-source software licensed under the [MIT license](https://github.com/solutionforest/workflow-lens/blob/main/LICENSE). The embedded Instrument Sans and IBM Plex Mono fonts are under the SIL Open Font License 1.1.
+Workflow Lens is open-source software licensed under the [MIT license](https://github.com/solutionforest/workflow-lens/blob/main/LICENSE). Embedded Instrument Sans and IBM Plex Mono fonts are licensed under the SIL Open Font License 1.1.
