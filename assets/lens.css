@@ -187,3 +187,9 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 .payload { margin-bottom: 8px }
 .payload summary { cursor: pointer; padding: 12px 20px; font-weight: 500 }
 .payload pre { margin: 0 20px 16px; max-height: 360px }
+
+/* Saved views. */
+.views { margin-bottom: 18px; align-items: center }
+.view { display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--card) }
+.view a { padding: 6px 12px } .view button { border: 0; border-left: 1px solid var(--line); padding: 6px 10px }
+.save-view { margin-left: auto }

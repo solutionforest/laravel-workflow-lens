@@ -140,12 +140,29 @@ fn attributes_table() -> String {
     }
 }
 
+/// `*` becomes `%`; the characters `like` treats specially match only themselves.
+fn like_pattern(filter: &str) -> String {
+    filter
+        .chars()
+        .flat_map(|c| match c {
+            '*' => [None, Some('%')],
+            '%' | '_' | '\\' => [Some('\\'), Some(c)],
+            c => [None, Some(c)],
+        })
+        .flatten()
+        .collect()
+}
+
 fn filtered(mut rows: Builder, query: &HistoryQuery) -> laravel::Result<Builder> {
     if let Some(status) = &query.runs.status {
         rows = rows.filter(col("status").eq(status.as_str()));
     }
     if let Some(workflow) = &query.runs.workflow {
-        rows = rows.filter(col("workflow").eq(workflow.as_str()));
+        rows = if workflow.contains('*') {
+            rows.filter(col("workflow").like(like_pattern(workflow)))
+        } else {
+            rows.filter(col("workflow").eq(workflow.as_str()))
+        };
     }
     let midnight = |date: Date| TimeZone::UTC.to_timestamp(date.at(0, 0, 0, 0));
     if let Some(from) = query.from {
@@ -178,6 +195,20 @@ pub(crate) async fn search(
         );
         live = live.filter(col("id").contains(needle) | exists(match_attribute));
         archive = archive.filter(col("id").contains(needle) | col("attributes").contains(needle));
+    }
+    for (name, value) in &query.attributes {
+        let attributes = attributes_table();
+        let exact = db::table(attributes.as_str()).filter(
+            col(format!("{attributes}.run_id")).eq(col(format!("{runs_table}.id")))
+                & col("name").eq(name.as_str())
+                & col("value").eq(value.as_str()),
+        );
+        live = live.filter(exists(exact));
+        // An archived run keeps its attributes as `name=value` lines.
+        let pair = format!("{name}={value}\n");
+        archive = archive.filter(
+            col("attributes").starts_with(&pair) | col("attributes").contains(format!("\n{pair}")),
+        );
     }
     let live = live
         .select(COLUMNS)
@@ -309,8 +340,31 @@ mod tests {
             from: Some(jiff::civil::date(2025, 1, 2)),
             through: Some(jiff::civil::date(2025, 1, 2)),
             search: search.into(),
+            attributes: Vec::new(),
             offset,
         }
+    }
+
+    /// `page` skips that many of the two `order` runs, which exist live or archived.
+    async fn assert_advanced(page: usize) -> laravel::Result<()> {
+        let ask = |workflow: &str, key: &str, value: &str| {
+            let mut q = query(page, "");
+            q.runs.workflow = Some(workflow.into());
+            q.attributes = vec![(key.into(), value.into())];
+            q
+        };
+        let found = search("workflow_runs", ask("ORD*", "channel", "partner_100%")).await?;
+        assert_eq!(found.len(), 1, "wildcard and attribute");
+        for (workflow, key, value) in [
+            ("ord_r*", "channel", "partner_100%"),
+            ("order", "channel", "partner"),
+            ("order", "annel", "partner_100%"),
+            ("order", "channel", "partnerX100%"),
+        ] {
+            let found = search("workflow_runs", ask(workflow, key, value)).await?;
+            assert!(found.is_empty(), "{workflow} {key}:{value}");
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -335,6 +389,9 @@ mod tests {
         app.scope(async || {
             assert!(workflow::cancel(cancelled.id()).await?);
             assert_eq!(db::table(TABLE).count().await?, 3);
+
+            // Exact attributes and wildcards, on live rows.
+            assert_advanced(0).await?;
 
             // Prefer the live record while the original run exists.
             let mut active = query(0, "partner_100%");
@@ -364,6 +421,8 @@ mod tests {
             let first = search("workflow_runs", query(0, "partner_100%")).await?;
             assert_eq!(first[0].run.id, failed.id().to_string());
             assert_eq!(first[0].archived_steps, Some(1));
+            // Exact attributes and wildcards, on the archive.
+            assert_advanced(1).await?;
             assert!(
                 first[0]
                     .run

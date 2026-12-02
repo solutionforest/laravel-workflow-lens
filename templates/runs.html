@@ -8,7 +8,7 @@
 <form method="get" action="{{ base }}/runs" class="filters">
 <input type="hidden" name="status" value="{{ status }}">
 <label>Workflow<input name="workflow" value="{{ workflow }}" placeholder="e.g. order.fulfil"></label>
-<label>Search<input name="search" value="{{ search }}" placeholder="Run ID or attribute"></label>
+<label>Search<input name="search" value="{{ search }}" placeholder="status:failed customer_id:42" title="status:  workflow: (* matches anything)  after:  before:  id:  and any attribute as name:value. A bare word matches run IDs and attributes."></label>
 <label>From (UTC)<input type="date" name="from" value="{{ from }}"></label>
 <label>Through (UTC)<input type="date" name="through" value="{{ through }}"></label>
 <button class="primary">Apply</button>
@@ -16,6 +16,9 @@
 {% if workflow or search or from or through %}<p style="margin:14px 0 0"><a class="link" href="{{ base }}/runs?status={{ status|urlencode }}">Clear filters</a></p>{% endif %}
 </section>
 <section class="section">
+<p class="faint" style="margin:0 0 14px;font-size:13px">Search terms: <code>status:failed</code> <code>workflow:order.*</code> <code>after:2026-12-01</code> <code>before:2026-12-31</code> and any attribute, such as <code>channel:partner</code>.</p>
+<div class="row views">{% for v in views %}<span class="view"><a href="{{ base }}/runs?status={{ v.status|urlencode }}&amp;workflow={{ v.workflow|urlencode }}&amp;from={{ v.from|urlencode }}&amp;through={{ v.through|urlencode }}&amp;search={{ v.search|urlencode }}">{{ v.name }}</a>{% if not viewer %}<form hx-post="{{ base }}/views/delete" hx-target="body" hx-confirm="Delete this view for everyone?"><input type="hidden" name="name" value="{{ v.name }}"><button aria-label="Delete view {{ v.name }}">&times;</button></form>{% endif %}</span>{% endfor %}
+{% if not viewer %}<form class="row save-view" hx-post="{{ base }}/views" hx-target="body"><input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="workflow" value="{{ workflow }}"><input type="hidden" name="from" value="{{ from }}"><input type="hidden" name="through" value="{{ through }}"><input type="hidden" name="search" value="{{ search }}"><input name="name" placeholder="Name this view" maxlength="60" required aria-label="View name"><button>Save view</button></form>{% endif %}</div>
 {% if note %}<div class="notice">{{ note }}</div>{% endif %}
 {% if not read_only %}
 <div class="toolbar"><span class="mono faint">Selected runs</span><span class="row"><button onclick="return wfBulk('retry')">Retry</button><button class="danger" onclick="return wfBulk('cancel')">Cancel</button></span></div>

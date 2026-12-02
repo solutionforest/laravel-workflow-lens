@@ -107,6 +107,24 @@ impl Default for AlertSettings {
     }
 }
 
+/// A named run filter, shared by everyone who opens the dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedView {
+    /// What it is called.
+    pub name: String,
+    /// The status tab.
+    pub status: String,
+    /// The workflow box.
+    pub workflow: String,
+    /// The start date box.
+    pub from: String,
+    /// The end date box.
+    pub through: String,
+    /// The search box.
+    pub search: String,
+}
+
 /// What the settings panel edits. Persisted by a [`crate::SettingsStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(
@@ -125,6 +143,8 @@ pub struct Settings {
     pub show_payloads: bool,
     /// Extra key patterns to mask, on top of [`crate::payload::ALWAYS_MASKED`].
     pub mask: Vec<String>,
+    /// Saved run filters, edited from the Runs page.
+    pub views: Vec<SavedView>,
     /// Alert channels, thresholds and cooldown.
     pub alerts: AlertSettings,
     /// Evaluated top to bottom, first match wins. No match: allowed only if there are no `Allow` rules.
@@ -139,6 +159,7 @@ impl Default for Settings {
             prometheus: false,
             show_payloads: false,
             mask: Vec::new(),
+            views: Vec::new(),
             alerts: AlertSettings::default(),
             rules: vec![
                 Rule {

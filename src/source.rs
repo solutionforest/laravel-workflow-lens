@@ -163,6 +163,8 @@ pub struct HistoryQuery {
     pub through: Option<Date>,
     /// Matches run IDs, attribute names and attribute values; empty matches all.
     pub search: String,
+    /// Attributes that must each equal the given value.
+    pub attributes: Vec<(String, String)>,
     /// Runs to skip, for paging.
     pub offset: usize,
 }
@@ -277,9 +279,17 @@ pub trait Source: Send + Sync + 'static {
     /// Newest first. Sources with persistent history should override this to filter and page in storage.
     fn history(&self, query: HistoryQuery) -> BoxFuture<'_, SourceResult<Vec<HistoryRow>>> {
         Box::pin(async move {
+            // This fallback has no attributes to look at, so asking for one matches nothing.
+            if !query.attributes.is_empty() {
+                return Ok(Vec::new());
+            }
             let limit = query.runs.limit;
-            let filtered =
-                query.from.is_some() || query.through.is_some() || !query.search.is_empty();
+            // A wildcard can't be passed to `runs`, which matches names exactly.
+            let wildcard = query.runs.workflow.clone().filter(|w| w.contains('*'));
+            let filtered = query.from.is_some()
+                || query.through.is_some()
+                || !query.search.is_empty()
+                || wildcard.is_some();
             let runs = self
                 .runs(RunQuery {
                     limit: if filtered {
@@ -287,6 +297,7 @@ pub trait Source: Send + Sync + 'static {
                     } else {
                         query.offset.saturating_add(limit)
                     },
+                    workflow: query.runs.workflow.filter(|_| wildcard.is_none()),
                     ..query.runs
                 })
                 .await?;
@@ -304,6 +315,9 @@ pub trait Source: Send + Sync + 'static {
                             .through
                             .is_none_or(|through| date.is_some_and(|date| date <= through))
                         && run.id.contains(&query.search)
+                        && wildcard
+                            .as_deref()
+                            .is_none_or(|w| crate::query::workflow_matches(w, &run.workflow))
                 })
                 .skip(query.offset)
                 .take(limit)

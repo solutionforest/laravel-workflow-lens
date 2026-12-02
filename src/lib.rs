@@ -88,6 +88,7 @@ pub mod paused;
 pub mod payload;
 #[cfg(feature = "laravel")]
 pub mod provider;
+pub mod query;
 pub mod queues;
 pub mod rules;
 pub mod settings;
@@ -99,7 +100,7 @@ pub mod timeline;
 pub mod workers;
 
 pub use panel::{Panel, Req, Resp};
-pub use rules::{Action, Actor, AlertSettings, Role, Rule, Settings};
+pub use rules::{Action, Actor, AlertSettings, Role, Rule, SavedView, Settings};
 pub use settings::{FileSettings, MemorySettings, ReadOnlySettings, SettingsStore};
 pub use source::{MetricPoint, MetricSeries, RunQuery, RunRow, Source, StepRow};
 

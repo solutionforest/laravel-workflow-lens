@@ -111,6 +111,16 @@ Turn on **Show payloads** in Settings to see a run's input, logged context, outp
 
 Masking works on key names and step names. A secret stored under an ordinary name, or quoted inside an error message, is shown. Check your data before turning this on.
 
+## Search and Saved Views
+
+The Runs search box accepts terms, all of which must match:
+
+```text
+status:failed workflow:order.* channel:partner after:2026-12-01 before:2026-12-31
+```
+
+`workflow:` takes `*` wildcards, `after:` and `before:` are inclusive UTC dates, any other `name:value` matches that run attribute exactly, and a bare word matches part of a run ID or attribute. Quote values with spaces (`team:"north west"`). **Save view** keeps the current filter under a name, shared by everyone who opens the dashboard (stored with the settings, up to 30). With an authorization gate, viewers can use views but not change them.
+
 ## Preview
 
 ![Workflow Lens Dashboard](https://raw.githubusercontent.com/solutionforest/laravel-workflow-lens/main/docs/screenshots/1-dashboard.png)

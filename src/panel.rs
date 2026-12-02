@@ -13,8 +13,11 @@ use crate::failures;
 use crate::metrics;
 use crate::paused;
 use crate::payload;
+use crate::query;
 use crate::queues;
-use crate::rules::{Access, Action, Actor, AlertSettings, Role, Rule, Settings, parse_cidr};
+use crate::rules::{
+    Access, Action, Actor, AlertSettings, Role, Rule, SavedView, Settings, parse_cidr,
+};
 use crate::settings::SettingsStore;
 use crate::source::{
     AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
@@ -25,6 +28,7 @@ const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
 /// Most runs one bulk or group action touches.
 const BULK: usize = 200;
+const MAX_VIEWS: usize = 30;
 /// Three missed five-minute schedules.
 const STALE_RECOVER_MS: i64 = 15 * 60 * 1000;
 
@@ -216,6 +220,8 @@ impl Panel {
             ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
             ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
             ("POST", ["recover"]) => self.recover(req, settings).await,
+            ("POST", ["views"]) => self.save_view(req, settings, false).await,
+            ("POST", ["views", "delete"]) => self.save_view(req, settings, true).await,
             ("GET" | "HEAD", ["runs"]) => self.runs(req, false, None, settings).await,
             ("GET" | "HEAD", ["runs", "rows"]) => self.runs(req, true, None, settings).await,
             // `/live`: htmx refreshes a live run from the same page, taking its `#run`.
@@ -538,6 +544,70 @@ impl Panel {
         note
     }
 
+    /// Add, replace or delete a saved view. It changes no run, so read-only mode allows it; viewers
+    /// are refused before this, like every write.
+    async fn save_view(&self, req: &Req, settings: &Settings, delete: bool) -> Resp {
+        if !req.htmx {
+            return Resp::text(403, "Forbidden");
+        }
+        let field = |key| {
+            req.form
+                .get(key)
+                .map_or("", String::as_str)
+                .trim()
+                .to_owned()
+        };
+        let name = field("name");
+        if name.is_empty() || name.chars().count() > 60 {
+            return Resp::text(400, "A view needs a name of up to 60 characters.");
+        }
+        let view = SavedView {
+            name,
+            status: field("status"),
+            workflow: field("workflow"),
+            from: field("from"),
+            through: field("through"),
+            search: field("search"),
+        };
+        if !delete && let Err(e) = query::parse(&view.search) {
+            return Resp::text(400, &e);
+        }
+        let (note, current) = self.change_views(view, delete);
+        let mut settings = settings.clone();
+        settings.views = current;
+        self.runs_with_note(req, Some(note), &settings).await
+    }
+
+    /// Edit the views under the lock, so two people saving at once both keep theirs.
+    fn change_views(&self, view: SavedView, delete: bool) -> (String, Vec<SavedView>) {
+        let mut live = self
+            .settings
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut next = live.clone();
+        next.views.retain(|v| v.name != view.name);
+        let name = view.name.clone();
+        let note = if delete {
+            format!("Deleted view {name}.")
+        } else if next.views.len() >= MAX_VIEWS {
+            return (
+                format!("Not saved: {MAX_VIEWS} views is the limit."),
+                live.views.clone(),
+            );
+        } else {
+            next.views.push(view);
+            next.views.sort_by(|a, b| a.name.cmp(&b.name));
+            format!("Saved view {name}.")
+        };
+        match self.store.save(&next) {
+            Ok(()) => {
+                *live = next;
+                (note, live.views.clone())
+            }
+            Err(e) => (format!("Could not save: {e}"), live.views.clone()),
+        }
+    }
+
     async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
         let mut req = req.clone();
         req.query = req
@@ -587,15 +657,21 @@ impl Panel {
             .unwrap_or(1)
             .clamp(1, usize::MAX / PAGE);
         let search = parameter("search").trim();
+        let typed = match query::parse(search) {
+            Ok(typed) => typed,
+            Err(e) => return Resp::text(400, &e),
+        };
+        // A term typed in the search box wins over the tab or field for the same thing.
         let query = HistoryQuery {
             runs: RunQuery {
-                status: status.clone(),
-                workflow: workflow.clone(),
+                status: typed.status.or_else(|| status.clone()),
+                workflow: typed.workflow.or_else(|| workflow.clone()),
                 limit: PAGE + 1,
             },
-            from,
-            through,
-            search: search.to_owned(),
+            from: typed.from.or(from),
+            through: typed.through.or(through),
+            search: typed.text,
+            attributes: typed.attributes,
             offset: (number - 1) * PAGE,
         };
         match self.source.history(query).await {
@@ -608,6 +684,7 @@ impl Panel {
                     from => from.map_or_default(|d| d.to_string()),
                     through => through.map_or_default(|d| d.to_string()),
                     search, number, next, note, read_only => settings.read_only,
+                    views => settings.views, viewer => req.actor.role == Role::Viewer,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
@@ -957,6 +1034,7 @@ impl Panel {
             read_only: req.form.contains_key("read_only"),
             prometheus: req.form.contains_key("prometheus"),
             show_payloads: req.form.contains_key("show_payloads"),
+            views: current.views.clone(),
             mask: req
                 .form
                 .get("mask")

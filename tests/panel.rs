@@ -1,6 +1,7 @@
 //! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
 use laravel_workflow_lens::payload::Payload;
+
 use laravel_workflow_lens::queues::QueueFacts;
 use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
 use laravel_workflow_lens::*;
@@ -1082,4 +1083,71 @@ async fn payloads_are_opt_in_masked_escaped_and_for_operators_only() {
         !seen.contains("a@b.c") && !seen.contains("Payloads"),
         "{seen}"
     );
+}
+
+fn search(text: &str) -> Req {
+    let mut req = get("/runs", "127.0.0.1");
+    req.query.insert("search".into(), text.into());
+    req
+}
+
+#[tokio::test]
+async fn the_search_box_understands_terms_and_explains_mistakes() {
+    let p = panel();
+    let body = p.handle(search("status:failed")).await.body;
+    assert!(
+        body.contains("bbbbbbbb-2") && !body.contains("aaaaaaaa-1"),
+        "{body}"
+    );
+    let body = p.handle(search("workflow:*mai*")).await.body;
+    assert!(
+        body.contains("cccccccc-3") && !body.contains("aaaaaaaa-1"),
+        "{body}"
+    );
+    let bad = p.handle(search("status:done")).await;
+    assert_eq!(bad.status, 400);
+    assert!(bad.body.contains("is not a status"));
+}
+
+#[tokio::test]
+async fn views_are_saved_listed_replaced_deleted_and_survive_a_settings_save() {
+    let (p, _) = writable();
+    let save =
+        |name: &str, search: &str| act("/views", &[("name", name), ("search", search)], true);
+    assert_eq!(
+        p.handle(act("/views", &[("name", "x")], false))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(p.handle(save("", "a")).await.status, 400);
+    assert_eq!(p.handle(save("bad", "status:nope")).await.status, 400);
+    let page = p
+        .handle(save("Failed <orders>", "status:failed"))
+        .await
+        .body;
+    assert!(page.contains("Saved view Failed &lt;orders&gt;."), "{page}");
+    assert!(page.contains("search=status%3Afailed"));
+    p.handle(save("Failed <orders>", "status:failed workflow:order*"))
+        .await;
+    assert_eq!(p.settings().views.len(), 1);
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert_eq!(
+        p.settings().views.len(),
+        1,
+        "saving settings must keep views"
+    );
+    p.handle(act("/views/delete", &[("name", "Failed <orders>")], true))
+        .await;
+    assert!(p.settings().views.is_empty());
+
+    // Read-only mode still allows views; a viewer can't touch them.
+    assert_eq!(panel().handle(save("mine", "")).await.status, 200);
+    let mut viewer = save("theirs", "");
+    viewer.actor = Actor::viewer("v@example.com");
+    assert_eq!(p.handle(viewer).await.status, 403);
+    let mut page = get("/runs", "127.0.0.1");
+    page.actor = Actor::viewer("v@example.com");
+    assert!(!p.handle(page).await.body.contains("Save view"));
 }
