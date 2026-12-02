@@ -732,3 +732,75 @@ async fn a_lost_lease_is_labelled_and_a_missing_heartbeat_is_said() {
     assert!(body.contains("Lease lost") && body.contains("Recover overdue"));
     assert!(body.contains("No recover heartbeat has been recorded"));
 }
+
+#[tokio::test]
+async fn metrics_page_renders_svg_charts_and_filters() {
+    let p = panel();
+    let mut req = get("/trends", "127.0.0.1");
+    req.query.insert("window".into(), "24h".into());
+    let r = p.handle(req).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body.contains("Throughput")
+            && r.body.contains("Failure rate")
+            && r.body.contains("p95 duration"),
+        "{}",
+        r.body
+    );
+}
+
+#[tokio::test]
+async fn prometheus_endpoint_is_opt_in_and_ip_gated() {
+    let p = panel();
+    // Off by default -> 404.
+    assert_eq!(p.handle(get("/metrics", "127.0.0.1")).await.status, 404);
+
+    // Turn on via Settings -> 200 with Prometheus 0.0.4 text format.
+    let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+    req.form.insert("prometheus".into(), "1".into());
+    let saved = p.handle(req).await;
+    assert!(saved.body.contains("Saved."), "{}", saved.body);
+
+    let prom = p.handle(get("/metrics", "127.0.0.1")).await;
+    assert_eq!(prom.status, 200);
+    assert!(prom.content_type.starts_with("text/plain; version=0.0.4"));
+    assert!(
+        prom.body
+            .contains("workflow_lens_runs{status=\"completed\"} 1")
+    );
+    assert!(prom.body.contains("workflow_lens_overdue_runs 0"));
+    assert!(
+        prom.body
+            .contains("workflow_lens_workflow_runs{workflow=\"order\"} 2")
+    );
+
+    // Still protected by IP rules.
+    assert_eq!(p.handle(get("/metrics", "8.8.8.8")).await.status, 403);
+}
+
+#[tokio::test]
+async fn alert_settings_save_and_validate_webhook_url() {
+    let p = panel();
+    let mut bad = post("allow 127.0.0.1", true, true, "127.0.0.1");
+    bad.form.insert("alerts_enabled".into(), "1".into());
+    bad.form.insert("slack_webhook".into(), "ftp://bad".into());
+    let r = p.handle(bad).await;
+    assert!(r.body.contains("https://"), "{}", r.body);
+
+    let mut good = post("allow 127.0.0.1", true, true, "127.0.0.1");
+    good.form.insert("alerts_enabled".into(), "1".into());
+    good.form.insert(
+        "slack_webhook".into(),
+        "https://hooks.slack.com/services/T/B/X".into(),
+    );
+    good.form.insert("mail_to".into(), "ops@example.com".into());
+    good.form.insert("failure_rate_percent".into(), "15".into());
+    good.form.insert("cooldown_minutes".into(), "45".into());
+    let r = p.handle(good).await;
+    assert!(r.body.contains("Saved."), "{}", r.body);
+    let s = p.settings();
+    assert!(s.alerts.enabled);
+    assert_eq!(s.alerts.failure_rate_percent, 15);
+    assert_eq!(s.alerts.cooldown_minutes, 45);
+    assert_eq!(s.alerts.mail_to, "ops@example.com");
+}

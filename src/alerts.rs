@@ -1,0 +1,359 @@
+//! Alert evaluation (failure spike, overdue runs, stale heartbeat) with cooldown, plus
+//! Slack webhook and email delivery under the `laravel` feature.
+
+use std::collections::BTreeMap;
+
+use jiff::{SignedDuration, Timestamp};
+
+use crate::rules::AlertSettings;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    /// Stable deduplication / cooldown key (`failure_spike`, `overdue`, `heartbeat_stale`).
+    pub key: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub finished_runs: u64,
+    pub failed_runs: u64,
+    pub overdue_runs: usize,
+    pub last_recover: Option<Timestamp>,
+}
+
+/// Evaluate alert rules against `snapshot`, suppressing keys still inside their cooldown window.
+pub fn evaluate(
+    snapshot: &Snapshot,
+    settings: &AlertSettings,
+    cooldowns: &BTreeMap<String, Timestamp>,
+    now: Timestamp,
+) -> Vec<Alert> {
+    if !settings.enabled {
+        return Vec::new();
+    }
+    let cooldown = SignedDuration::from_mins(i64::from(settings.cooldown_minutes));
+    let cooling = |key: &str| {
+        cooldowns
+            .get(key)
+            .is_some_and(|sent| now - *sent < cooldown)
+    };
+
+    let mut alerts = Vec::new();
+
+    if settings.failure_rate_percent > 0
+        && snapshot.finished_runs >= u64::from(settings.min_runs.max(1))
+        && snapshot.failed_runs * 100
+            >= snapshot.finished_runs * u64::from(settings.failure_rate_percent)
+        && !cooling("failure_spike")
+    {
+        let pct = snapshot.failed_runs as f64 * 100.0 / snapshot.finished_runs as f64;
+        alerts.push(Alert {
+            key: "failure_spike".into(),
+            title: format!("Workflow failure rate spike ({pct:.1}%)"),
+            body: format!(
+                "{} of {} finished workflow runs failed in the last hour (threshold: {}%).",
+                snapshot.failed_runs, snapshot.finished_runs, settings.failure_rate_percent
+            ),
+        });
+    }
+
+    if settings.overdue_threshold > 0
+        && snapshot.overdue_runs >= settings.overdue_threshold as usize
+        && !cooling("overdue")
+    {
+        let n = snapshot.overdue_runs;
+        alerts.push(Alert {
+            key: "overdue".into(),
+            title: format!("{n} overdue workflow {}", if n == 1 { "run" } else { "runs" }),
+            body: format!(
+                "{n} workflow {} past the overdue grace period. Check that queue:work and workflow:recover are running.",
+                if n == 1 { "run is" } else { "runs are" }
+            ),
+        });
+    }
+
+    if settings.heartbeat_max_age_minutes > 0
+        && let Some(last) = snapshot.last_recover
+    {
+        let max_age = SignedDuration::from_mins(i64::from(settings.heartbeat_max_age_minutes));
+        if now - last > max_age && !cooling("heartbeat_stale") {
+            let mins = ((now - last).as_secs() / 60).max(1);
+            alerts.push(Alert {
+                key: "heartbeat_stale".into(),
+                title: format!("workflow:recover heartbeat stale ({mins}m ago)"),
+                body: format!(
+                    "The last successful workflow:recover heartbeat was {mins} minutes ago (limit: {}m).",
+                    settings.heartbeat_max_age_minutes
+                ),
+            });
+        }
+    }
+
+    alerts
+}
+
+#[cfg(feature = "laravel")]
+pub use delivery::{check, check_with, tick};
+
+#[cfg(feature = "laravel")]
+mod delivery {
+    use std::collections::BTreeMap;
+
+    use jiff::{SignedDuration, Timestamp};
+    use laravel::db::{self, col};
+    use laravel::http::client;
+    use laravel::mail::{self, Mailable, Message};
+    use serde_json::json;
+
+    use super::{Alert, Snapshot, evaluate};
+    use crate::laravel::{DbSource, active_settings};
+    use crate::metrics;
+    use crate::rules::AlertSettings;
+    use crate::source::Source;
+
+    const ALERTS_TABLE: &str = "workflow_lens_alerts";
+
+    pub(super) struct AlertMail {
+        subject: String,
+        body: String,
+    }
+
+    impl Mailable for AlertMail {
+        fn build(&self) -> laravel::Result<Message> {
+            Ok(Message::new()
+                .subject(&self.subject)
+                .text(self.body.clone()))
+        }
+    }
+
+    /// Snapshot metrics and evaluate alert rules in one scheduled call:
+    ///
+    /// ```ignore
+    /// schedule.call(workflow_lens::alerts::tick).every_five_minutes();
+    /// ```
+    pub async fn tick() -> laravel::Result<()> {
+        metrics::snapshot().await?;
+        check().await?;
+        Ok(())
+    }
+
+    /// Evaluate and deliver alerts using the currently loaded dashboard settings.
+    pub async fn check() -> laravel::Result<Vec<Alert>> {
+        let settings = active_settings();
+        check_with(&settings.alerts).await
+    }
+
+    /// Evaluate and deliver alerts using explicit [`AlertSettings`].
+    pub async fn check_with(settings: &AlertSettings) -> laravel::Result<Vec<Alert>> {
+        if !settings.enabled {
+            return Ok(Vec::new());
+        }
+        let now = Timestamp::now();
+        let snapshot = current_snapshot(now).await?;
+        let cooldowns = load_cooldowns().await?;
+        let alerts = evaluate(&snapshot, settings, &cooldowns, now);
+        for alert in &alerts {
+            send(alert, settings).await?;
+            record_sent(alert, now).await?;
+        }
+        Ok(alerts)
+    }
+
+    async fn current_snapshot(now: Timestamp) -> laravel::Result<Snapshot> {
+        let runs_table = crate::laravel::runs_table();
+        let series = metrics::load(runs_table, None, 1).await?;
+        let finished_runs: u64 = series.points.iter().map(|p| p.total).sum();
+        let failed_runs: u64 = series.points.iter().map(|p| p.failed).sum();
+        let overdue_runs = DbSource.overdue().await.map_err(laravel::Error::msg)?.len();
+        let last_recover = DbSource
+            .last_recover()
+            .await
+            .map_err(laravel::Error::msg)?
+            .and_then(|t| t.parse::<Timestamp>().ok());
+        // Keep `now` referenced cleanly if future windowing is added.
+        let _ = now - SignedDuration::from_hours(1);
+        Ok(Snapshot {
+            finished_runs,
+            failed_runs,
+            overdue_runs,
+            last_recover,
+        })
+    }
+
+    async fn alerts_table_installed() -> laravel::Result<bool> {
+        db::default_connection()?
+            .schema()
+            .has_table(ALERTS_TABLE)
+            .await
+    }
+
+    async fn load_cooldowns() -> laravel::Result<BTreeMap<String, Timestamp>> {
+        if !alerts_table_installed().await? {
+            return Ok(BTreeMap::new());
+        }
+        let rows: Vec<(String, Timestamp)> = db::table(ALERTS_TABLE)
+            .select(["alert_key", "last_sent_at"])
+            .get()
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    async fn record_sent(alert: &Alert, now: Timestamp) -> laravel::Result<()> {
+        if !alerts_table_installed().await? {
+            return Ok(());
+        }
+        let values = db::values! {
+            last_sent_at: now,
+            last_detail: alert.body.as_str(),
+        };
+        let insert = values.clone().set("alert_key", alert.key.as_str());
+        if db::table(ALERTS_TABLE).insert_or_ignore(insert).await? == 0 {
+            db::table(ALERTS_TABLE)
+                .filter(col("alert_key").eq(alert.key.as_str()))
+                .update(values)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn send(alert: &Alert, settings: &AlertSettings) -> laravel::Result<()> {
+        let webhook = settings.slack_webhook.trim();
+        if !webhook.is_empty() {
+            let text = format!("[Workflow Lens] {}\n{}", alert.title, alert.body);
+            client::post(webhook)
+                .json(json!({ "text": text }))
+                .send()
+                .await?;
+        }
+        for recipient in settings
+            .mail_to
+            .split(',')
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+        {
+            mail::to(recipient)
+                .send(AlertMail {
+                    subject: format!("[Workflow Lens] {}", alert.title),
+                    body: alert.body.clone(),
+                })
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ts(min: i64) -> Timestamp {
+        Timestamp::from_second(1_800_000_000 + min * 60).unwrap()
+    }
+
+    #[test]
+    fn evaluates_all_three_rules_and_respects_cooldown() {
+        let settings = AlertSettings {
+            enabled: true,
+            failure_rate_percent: 25,
+            min_runs: 4,
+            overdue_threshold: 2,
+            heartbeat_max_age_minutes: 15,
+            cooldown_minutes: 30,
+            ..AlertSettings::default()
+        };
+        let snap = Snapshot {
+            finished_runs: 8,
+            failed_runs: 2, // 25%
+            overdue_runs: 3,
+            last_recover: Some(ts(10)),
+        };
+        let now = ts(40); // heartbeat is 30m old
+        let first = evaluate(&snap, &settings, &BTreeMap::new(), now);
+        let keys: Vec<&str> = first.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["failure_spike", "overdue", "heartbeat_stale"]);
+
+        // Inside 30m cooldown: suppressed.
+        let mut cd = BTreeMap::new();
+        cd.insert("failure_spike".into(), ts(25));
+        cd.insert("overdue".into(), ts(10)); // exactly 30m ago -> allowed again
+        cd.insert("heartbeat_stale".into(), ts(39));
+        let second = evaluate(&snap, &settings, &cd, now);
+        let keys: Vec<&str> = second.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["overdue"]);
+    }
+
+    #[test]
+    fn disabled_or_below_min_runs_sends_nothing() {
+        let mut settings = AlertSettings::default();
+        let snap = Snapshot {
+            finished_runs: 2,
+            failed_runs: 2,
+            overdue_runs: 5,
+            last_recover: None,
+        };
+        assert!(evaluate(&snap, &settings, &BTreeMap::new(), ts(100)).is_empty());
+        settings.enabled = true;
+        settings.overdue_threshold = 0; // disable overdue alert
+        assert!(evaluate(&snap, &settings, &BTreeMap::new(), ts(100)).is_empty());
+    }
+
+    #[cfg(any(feature = "sqlite", feature = "mysql", feature = "postgres"))]
+    #[tokio::test]
+    async fn delivers_slack_and_mail_with_persisted_cooldown() -> laravel::Result<()> {
+        use laravel::db;
+        use laravel::queue::Queueable;
+        use laravel::testing::RunsWorkflows;
+        use laravel::workflow::{Run, workflow};
+
+        #[derive(Queueable)]
+        struct AlwaysFails;
+
+        #[workflow(name = "alerts.fail")]
+        impl AlwaysFails {
+            async fn handle(self, run: &Run) -> laravel::Result<()> {
+                run.step("boom", async { Err::<(), _>(laravel::Error::msg("down")) })
+                    .tries(1)
+                    .await
+            }
+        }
+
+        let (builder, _guard) = crate::test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || {
+            crate::test_db::fresh().await?;
+            crate::metrics::migrate(&db::default_connection()?).await
+        })
+        .await?;
+        let _ = app.workflow(AlwaysFails).await;
+
+        app.scope(async || {
+            let http = laravel::http::client::fake();
+            let mail = laravel::mail::fake();
+            let settings = AlertSettings {
+                enabled: true,
+                slack_webhook: "https://hooks.slack.test/services/T00/B00/XXX".into(),
+                mail_to: "ops@example.com, oncall@example.com".into(),
+                failure_rate_percent: 50,
+                min_runs: 1,
+                overdue_threshold: 10,
+                heartbeat_max_age_minutes: 15,
+                cooldown_minutes: 30,
+            };
+            let sent = check_with(&settings).await?;
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].key, "failure_spike");
+            assert_eq!(http.recorded().len(), 1);
+            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 2);
+
+            // Second run inside cooldown sends nothing.
+            let again = check_with(&settings).await?;
+            assert!(again.is_empty());
+            assert_eq!(http.recorded().len(), 1);
+            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 2);
+            Ok(())
+        })
+        .await
+    }
+}

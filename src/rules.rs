@@ -17,6 +17,43 @@ pub struct Rule {
     pub cidr: String,
 }
 
+/// Alert thresholds, channels, and cooldown for Slack webhook and email notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertSettings {
+    /// Master switch for alert notifications.
+    pub enabled: bool,
+    /// Incoming Slack webhook URL (`https://hooks.slack.com/services/...`), empty to disable.
+    pub slack_webhook: String,
+    /// Comma-separated email recipients, empty to disable.
+    pub mail_to: String,
+    /// Alert when failed / finished reaches this percentage (1..=100).
+    pub failure_rate_percent: u8,
+    /// Minimum finished runs in the evaluation window before checking failure rate.
+    pub min_runs: u32,
+    /// Alert when overdue runs reach at least this count.
+    pub overdue_threshold: u32,
+    /// Alert when the `workflow:recover` heartbeat is older than this many minutes.
+    pub heartbeat_max_age_minutes: u32,
+    /// Minimum minutes between repeat notifications for the same alert key.
+    pub cooldown_minutes: u32,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            slack_webhook: String::new(),
+            mail_to: String::new(),
+            failure_rate_percent: 20,
+            min_runs: 5,
+            overdue_threshold: 1,
+            heartbeat_max_age_minutes: 15,
+            cooldown_minutes: 30,
+        }
+    }
+}
+
 /// What the settings panel edits. Persisted by a [`crate::SettingsStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,6 +62,10 @@ pub struct Settings {
     pub enabled: bool,
     /// When on, the settings panel is the only thing that can change state (no run actions).
     pub read_only: bool,
+    /// Opt-in Prometheus scrape endpoint at `<prefix>/metrics` (still guarded by IP rules).
+    pub prometheus: bool,
+    /// Alert channels, thresholds and cooldown.
+    pub alerts: AlertSettings,
     /// Evaluated top to bottom, first match wins. No match: allowed only if there are no `Allow` rules.
     pub rules: Vec<Rule>,
 }
@@ -34,6 +75,8 @@ impl Default for Settings {
         Self {
             enabled: true,
             read_only: true,
+            prometheus: false,
+            alerts: AlertSettings::default(),
             rules: vec![
                 Rule {
                     action: Action::Allow,

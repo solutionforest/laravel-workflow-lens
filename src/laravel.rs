@@ -13,13 +13,15 @@ use laravel::workflow::{self, RunId};
 
 use crate::audit;
 use crate::history;
+use crate::metrics;
 use crate::panel::{Panel, Req};
 use crate::paused;
-use crate::settings::FileSettings;
+use crate::rules::Settings;
+use crate::settings::{FileSettings, SettingsStore};
 use crate::source::{
-    AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, PAUSED_LIMIT,
-    Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow, WORKFLOW_SAMPLE,
-    WorkflowSummary,
+    AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, MetricSeries,
+    PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow,
+    WORKFLOW_SAMPLE, WorkflowSummary,
 };
 
 /// How the app mounts the dashboard.
@@ -51,6 +53,7 @@ impl Default for Config {
 
 static PANEL: OnceLock<Panel> = OnceLock::new();
 static WAITS_TABLE: OnceLock<String> = OnceLock::new();
+static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
 
 /// Register the dashboard. Call it from the app's routes, e.g. `workflow_lens::mount(route, Config::default())`.
 ///
@@ -59,6 +62,7 @@ static WAITS_TABLE: OnceLock<String> = OnceLock::new();
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount(route: &mut Router, config: Config) {
     let _ = WAITS_TABLE.set(config.waits_table.clone());
+    let _ = SETTINGS_PATH.set(config.settings_path.clone());
     let panel = Panel::new(
         &config.prefix,
         &config.runs_table,
@@ -81,6 +85,15 @@ pub fn mount(route: &mut Router, config: Config) {
 struct PostForm {
     enabled: Option<String>,
     read_only: Option<String>,
+    prometheus: Option<String>,
+    alerts_enabled: Option<String>,
+    slack_webhook: Option<String>,
+    mail_to: Option<String>,
+    failure_rate_percent: Option<String>,
+    min_runs: Option<String>,
+    overdue_threshold: Option<String>,
+    heartbeat_max_age_minutes: Option<String>,
+    cooldown_minutes: Option<String>,
     rules: Option<String>,
     token: Option<String>,
     value: Option<String>,
@@ -105,6 +118,15 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
     for (name, value) in [
         ("enabled", form.enabled),
         ("read_only", form.read_only),
+        ("prometheus", form.prometheus),
+        ("alerts_enabled", form.alerts_enabled),
+        ("slack_webhook", form.slack_webhook),
+        ("mail_to", form.mail_to),
+        ("failure_rate_percent", form.failure_rate_percent),
+        ("min_runs", form.min_runs),
+        ("overdue_threshold", form.overdue_threshold),
+        ("heartbeat_max_age_minutes", form.heartbeat_max_age_minutes),
+        ("cooldown_minutes", form.cooldown_minutes),
         ("rules", form.rules),
         ("token", form.token),
         ("value", form.value),
@@ -213,6 +235,18 @@ pub(crate) const COLUMNS: [&str; 7] = [
 
 fn table() -> &'static str {
     PANEL.get().map_or("workflow_runs", |p| p.runs_table())
+}
+
+pub(crate) fn runs_table() -> &'static str {
+    table()
+}
+
+pub(crate) fn active_settings() -> Settings {
+    let path = SETTINGS_PATH
+        .get()
+        .cloned()
+        .unwrap_or_else(|| Config::default().settings_path);
+    FileSettings(path).load()
 }
 
 fn steps_table() -> &'static str {
@@ -453,6 +487,18 @@ impl Source for DbSource {
 
     fn last_recover(&self) -> BoxFuture<'_, SourceResult<Option<String>>> {
         Box::pin(async { audit::last_recover().await.map_err(|e| e.to_string()) })
+    }
+
+    fn metrics(
+        &self,
+        workflow: Option<String>,
+        hours: u32,
+    ) -> BoxFuture<'_, SourceResult<MetricSeries>> {
+        Box::pin(async move {
+            metrics::load(table(), workflow.as_deref(), hours)
+                .await
+                .map_err(|e| e.to_string())
+        })
     }
 
     fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {

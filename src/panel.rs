@@ -9,8 +9,9 @@ use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
 use crate::failures;
+use crate::metrics;
 use crate::paused;
-use crate::rules::{Access, Action, Rule, Settings, parse_cidr};
+use crate::rules::{Access, Action, AlertSettings, Rule, Settings, parse_cidr};
 use crate::settings::SettingsStore;
 use crate::source::{
     AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
@@ -104,6 +105,7 @@ impl Panel {
             ),
             ("runs.html", include_str!("../templates/runs.html")),
             ("run.html", include_str!("../templates/run.html")),
+            ("metrics.html", include_str!("../templates/metrics.html")),
             ("settings.html", include_str!("../templates/settings.html")),
         ] {
             env.add_template(name, text)
@@ -144,6 +146,8 @@ impl Panel {
             ("GET" | "HEAD", []) => self.dashboard(None, &settings).await,
             ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(&settings).await,
             ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
+            ("GET" | "HEAD", ["trends"]) => self.trends(&req, &settings).await,
+            ("GET" | "HEAD", ["metrics"]) => self.prometheus(&settings).await,
             ("GET" | "HEAD", ["paused"]) => self.paused(&req, &settings).await,
             ("GET" | "HEAD", ["failures"]) => self.failures(&req, None, &settings).await,
             ("POST", ["failures", key, "retry"]) => self.retry_group(&req, &settings, key).await,
@@ -540,6 +544,106 @@ impl Panel {
         }
     }
 
+    async fn trends(&self, req: &Req, settings: &Settings) -> Resp {
+        let hours: u32 = match req.query.get("window").map(String::as_str) {
+            Some("1h") => 1,
+            Some("6h") => 6,
+            Some("7d") => 168,
+            _ => 24,
+        };
+        let window = match hours {
+            1 => "1h",
+            6 => "6h",
+            168 => "7d",
+            _ => "24h",
+        };
+        let workflow = req
+            .query
+            .get("workflow")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let series = match self.source.metrics(workflow.clone(), hours).await {
+            Ok(series) => series,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let charts = metrics::build_charts(&series.points, hours, Timestamp::now());
+        let windows = [
+            ("1h", "1 hour"),
+            ("6h", "6 hours"),
+            ("24h", "24 hours"),
+            ("7d", "7 days"),
+        ]
+        .into_iter()
+        .map(|(key, label)| context! { key, label })
+        .collect::<Vec<_>>();
+        self.render(
+            "metrics.html",
+            context! {
+                base => self.base(),
+                page => "metrics",
+                window,
+                windows,
+                workflow => workflow.unwrap_or_default(),
+                workflows => series.workflows,
+                from_snapshots => series.from_snapshots,
+                charts,
+                prometheus => settings.prometheus,
+            },
+        )
+    }
+
+    async fn prometheus(&self, settings: &Settings) -> Resp {
+        if !settings.prometheus {
+            return Resp::text(404, "Not Found");
+        }
+        let runs = match self
+            .source
+            .runs(RunQuery {
+                limit: SAMPLE,
+                ..RunQuery::default()
+            })
+            .await
+        {
+            Ok(runs) => runs,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let overdue = match self.source.overdue().await {
+            Ok(overdue) => overdue,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let running_ids: Vec<String> = overdue
+            .iter()
+            .filter(|r| r.status == "running")
+            .map(|r| r.id.clone())
+            .collect();
+        let lost = match self.source.lease_lost(running_ids).await {
+            Ok(lost) => lost.len(),
+            Err(e) => return Resp::text(500, &e),
+        };
+        let heartbeat_age = match self.source.last_recover().await {
+            Ok(Some(ts)) => ts
+                .parse::<Timestamp>()
+                .ok()
+                .map(|at| (Timestamp::now() - at).as_secs().max(0)),
+            Ok(None) => None,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let workflows = match self.source.workflows().await {
+            Ok(w) => w,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let counts: Vec<(&str, usize)> = STATUSES
+            .iter()
+            .map(|s| (*s, runs.iter().filter(|r| r.status == *s).count()))
+            .collect();
+        Resp {
+            status: 200,
+            content_type: "text/plain; version=0.0.4; charset=utf-8",
+            body: metrics::prometheus(&counts, overdue.len(), lost, heartbeat_age, &workflows),
+        }
+    }
+
     async fn run(&self, id: &str, settings: &Settings) -> Resp {
         self.run_page(id, None, settings).await
     }
@@ -717,9 +821,15 @@ impl Panel {
             Ok(rules) => rules,
             Err(e) => return self.settings_page(req, current, Some((&e, true))),
         };
+        let alerts = match parse_alerts(&req.form, &current.alerts) {
+            Ok(alerts) => alerts,
+            Err(e) => return self.settings_page(req, current, Some((&e, true))),
+        };
         let next = Settings {
             enabled: req.form.contains_key("enabled"),
             read_only: req.form.contains_key("read_only"),
+            prometheus: req.form.contains_key("prometheus"),
+            alerts,
             rules,
         };
         if next.check(req.ip) == Access::Blocked {
@@ -763,6 +873,67 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
         });
     }
     Ok(rules)
+}
+
+fn parse_alerts(
+    form: &BTreeMap<String, String>,
+    current: &AlertSettings,
+) -> Result<AlertSettings, String> {
+    // Only overwrite alert fields when the form submits them, so minimal posts keep defaults.
+    let submitted = form.contains_key("alerts_enabled")
+        || form.contains_key("slack_webhook")
+        || form.contains_key("mail_to")
+        || form.contains_key("failure_rate_percent");
+    if !submitted {
+        return Ok(current.clone());
+    }
+    let slack_webhook = form
+        .get("slack_webhook")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    if !slack_webhook.is_empty()
+        && !slack_webhook.starts_with("https://")
+        && !slack_webhook.starts_with("http://")
+    {
+        return Err("Slack webhook must start with https:// or http://.".into());
+    }
+    let mail_to = form
+        .get("mail_to")
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let parse_u32 = |key: &str, default: u32, max: u32| -> Result<u32, String> {
+        match form.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            Some(v) => v
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n <= max)
+                .ok_or_else(|| format!("`{key}` must be a whole number up to {max}.")),
+            None => Ok(default),
+        }
+    };
+    let failure_rate_percent = parse_u32(
+        "failure_rate_percent",
+        u32::from(current.failure_rate_percent),
+        100,
+    )? as u8;
+    let min_runs = parse_u32("min_runs", current.min_runs, 100_000)?;
+    let overdue_threshold = parse_u32("overdue_threshold", current.overdue_threshold, 100_000)?;
+    let heartbeat_max_age_minutes = parse_u32(
+        "heartbeat_max_age_minutes",
+        current.heartbeat_max_age_minutes,
+        10_080,
+    )?;
+    let cooldown_minutes = parse_u32("cooldown_minutes", current.cooldown_minutes, 10_080)?;
+    Ok(AlertSettings {
+        enabled: form.contains_key("alerts_enabled"),
+        slack_webhook,
+        mail_to,
+        failure_rate_percent,
+        min_runs,
+        overdue_threshold,
+        heartbeat_max_age_minutes,
+        cooldown_minutes,
+    })
 }
 
 impl Panel {

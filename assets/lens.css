@@ -160,4 +160,19 @@ tr.late td:first-child { box-shadow: inset 3px 0 0 var(--accent) }
 /* The board's inline resume form sits in a table cell, without the run page's box padding. */
 td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 
+/* Metrics charts and alert settings. */
+.facts b { font-size: 28px; line-height: 1.1; font-weight: 500; letter-spacing: -.03em; font-variant-numeric: tabular-nums }
+.charts { display: grid; gap: 20px }
+.chart-card { background: var(--card); border: 1px solid var(--line); padding: 20px 24px }
+.chart-svg { display: block; width: 100%; height: auto }
+.chart-lbl { font: 500 10px/1 var(--mono); fill: var(--faint) }
+.legend { display: inline-flex; gap: 14px; font: 500 11px/1 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em }
+.legend span { display: inline-flex; align-items: center; gap: 6px }
+.legend i { width: 8px; height: 8px; display: inline-block }
+.alert-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+.alert-grid label { display: grid; gap: 6px }
+.alert-grid label span { font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint) }
+.alert-grid input { width: 100% }
+@media (max-width: 700px) { .alert-grid { grid-template-columns: 1fr } }
+
 .tag.lost { background: var(--accent); border-color: var(--accent); color: #fff }
