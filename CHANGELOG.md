@@ -6,9 +6,14 @@ All notable changes to Workflow Lens are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - first crates.io release
+
 ### Added
 - MIT licence, and crates.io metadata (licence, homepage, docs.rs, a packaged-file allow-list). The README installs from crates.io (`workflow-lens = "0.2"`) and uses absolute links, so it renders on crates.io.
 - CI checks that the crates.io package builds on its own (`cargo publish --dry-run`).
+
+### Changed
+- CI runs on GitHub-hosted `ubuntu-latest` runners: a public repository must not run untrusted pull requests on a self-hosted runner.
 
 ## [0.2.1] - 2026-12-02
 
@@ -41,7 +46,8 @@ All notable changes to Workflow Lens are documented here. The format follows
 
 First release. It includes the Dashboard, Workflows, retained run history, the run timeline, the Paused board with overdue detection, the Failures and recovery center with an audit log, IP access rules and read-only mode. Tested against SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/solutionforest/workflow-lens/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/solutionforest/workflow-lens/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/solutionforest/workflow-lens/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/solutionforest/workflow-lens/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/solutionforest/workflow-lens/releases/tag/v0.1.0
