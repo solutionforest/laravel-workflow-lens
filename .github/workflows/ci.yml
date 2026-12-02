@@ -16,3 +16,54 @@ jobs:
       - run: cargo test --features sqlite
       - run: cargo test --no-default-features
       - run: cargo build --manifest-path examples/app/Cargo.toml
+
+  databases:
+    name: database (${{ matrix.name }})
+    runs-on: self-hosted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: postgres-16
+            image: postgres:16
+            feature: postgres
+            port: 5432
+            scheme: postgres
+            health: pg_isready -U lens
+          - name: mysql-8
+            image: mysql:8
+            feature: mysql
+            port: 3306
+            scheme: mysql
+            health: mysqladmin ping -h 127.0.0.1 -ulens -plens
+          - name: mariadb-10.11
+            image: mariadb:10.11
+            feature: mysql
+            port: 3306
+            scheme: mariadb
+            health: healthcheck.sh --connect --innodb_initialized
+    services:
+      db:
+        image: ${{ matrix.image }}
+        # Throwaway credentials for a container that lives as long as this job.
+        env:
+          POSTGRES_USER: lens
+          POSTGRES_PASSWORD: lens
+          POSTGRES_DB: lens
+          MYSQL_USER: lens
+          MYSQL_PASSWORD: lens
+          MYSQL_DATABASE: lens
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - ${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --features ${{ matrix.feature }} --lib
+        env:
+          LENS_TEST_DATABASE_URL: ${{ matrix.scheme }}://lens:lens@127.0.0.1:${{ job.services.db.ports[matrix.port] }}/lens

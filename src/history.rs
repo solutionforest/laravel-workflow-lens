@@ -248,10 +248,8 @@ fn history_row(
     }
 }
 
-#[cfg(all(test, feature = "sqlite"))]
+#[cfg(all(test, any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
 mod tests {
-    use laravel::Application;
-    use laravel::config::database::ConnectionConfig;
     use laravel::queue::Queueable;
     use laravel::testing::{MakesConsoleRequests, RunsWorkflows};
     use laravel::time::ToSpan;
@@ -259,10 +257,7 @@ mod tests {
 
     use super::*;
     use crate::RunQuery;
-
-    mod schema {
-        laravel::workflow::tables!();
-    }
+    use crate::test_db;
 
     #[derive(Queueable)]
     struct Order {
@@ -311,22 +306,12 @@ mod tests {
     #[tokio::test]
     async fn terminal_events_capture_searchable_summaries_that_survive_prune() -> laravel::Result<()>
     {
-        let app = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_env("WORKFLOW_STORE", "database")
-            .with_config(|config, _| {
-                config.database.default = "primary".into();
-                config
-                    .database
-                    .connections
-                    .insert("primary".into(), ConnectionConfig::new("sqlite::memory:"));
-            })
-            .with_events(|events, _| listen(events))
-            .create();
+        let (builder, _guard) = test_db::builder().await;
+        let app = builder.with_events(|events, _| listen(events)).create();
         app.travel_to("2025-01-02T00:00:00Z".parse::<Timestamp>()?);
         app.scope(async || {
+            test_db::fresh().await?;
             let conn = db::default_connection()?;
-            conn.transaction(schema::migrate).await?;
             assert!(search("workflow_runs", query(0, "")).await?.is_empty());
             migrate(&conn).await
         })

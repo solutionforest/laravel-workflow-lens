@@ -424,15 +424,18 @@ impl Source for DbSource {
         })
     }
 
-    fn lease_lost(&self) -> BoxFuture<'_, SourceResult<Vec<String>>> {
+    fn lease_lost(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<Vec<String>>> {
         Box::pin(async move {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
             db::table(table())
                 .filter(
-                    col("status").eq("running")
+                    col("id").is_in(ids)
+                        & col("status").eq("running")
                         & (col("leased_until").is_null()
                             | col("leased_until").le(Timestamp::now())),
                 )
-                .limit(PAUSED_LIMIT as u64)
                 .pluck("id")
                 .await
                 .map_err(|e| e.to_string())
@@ -607,21 +610,16 @@ impl Source for DbSource {
     }
 }
 
-#[cfg(all(test, feature = "sqlite"))]
+#[cfg(all(test, any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use laravel::Application;
-    use laravel::config::database::ConnectionConfig;
     use laravel::queue::Queueable;
     use laravel::testing::RunsWorkflows;
     use laravel::workflow::{Run, Status, workflow};
 
     use super::*;
-
-    mod schema {
-        laravel::workflow::tables!();
-    }
+    use crate::test_db;
 
     static GATEWAY_UP: AtomicBool = AtomicBool::new(false);
 
@@ -647,20 +645,9 @@ mod tests {
     /// with no `workflow:recover`.
     #[tokio::test]
     async fn requeue_advances_a_retried_run_through_the_framework() -> laravel::Result<()> {
-        let app = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_env("WORKFLOW_STORE", "database")
-            .with_env("QUEUE_CONNECTION", "sync")
-            .with_config(|config, _| {
-                config.database.default = "primary".into();
-                config
-                    .database
-                    .connections
-                    .insert("primary".into(), ConnectionConfig::new("sqlite::memory:"));
-            })
-            .create();
-        app.scope(async || db::default_connection()?.transaction(schema::migrate).await)
-            .await?;
+        let (builder, _guard) = test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || test_db::fresh().await).await?;
 
         let failed = app.workflow(Charge).await;
         GATEWAY_UP.store(true, Ordering::SeqCst);
@@ -679,6 +666,93 @@ mod tests {
                     .await
                     .map_err(laravel::Error::msg)?
             );
+            Ok(())
+        })
+        .await
+    }
+
+    #[derive(Queueable)]
+    struct Approval {
+        id: i64,
+    }
+
+    #[workflow(name = "approval")]
+    impl Approval {
+        async fn handle(self, run: &Run) -> laravel::Result<()> {
+            run.wait_for::<bool>(format!("approval.{}", self.id))
+                .await?;
+            Ok(())
+        }
+    }
+
+    fn ok<T>(result: SourceResult<T>) -> laravel::Result<T> {
+        result.map_err(laravel::Error::msg)
+    }
+
+    /// Every query the dashboard writes itself, against whichever database is under test.
+    #[tokio::test]
+    async fn listing_failures_paused_overdue_lease_and_audit_queries() -> laravel::Result<()> {
+        let (builder, _guard) = test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || test_db::fresh().await).await?;
+        GATEWAY_UP.store(false, Ordering::SeqCst);
+        let failed = app.workflow(Charge).await.id().to_string();
+        let waiting = app.workflow(Approval { id: 7 }).await.id().to_string();
+
+        app.scope(async || {
+            let all = ok(DbSource
+                .runs(RunQuery {
+                    limit: 10,
+                    ..RunQuery::default()
+                })
+                .await)?;
+            assert_eq!(all.len(), 2);
+
+            let failures = ok(DbSource.failures().await)?;
+            assert_eq!(failures.failures.len(), 1);
+            assert_eq!(failures.failures[0].step.as_deref(), Some("charge card"));
+
+            let paused = ok(DbSource.paused().await)?;
+            assert_eq!(paused.entries.len(), 1);
+            assert_eq!(paused.entries[0].step.name, "approval.7");
+            assert_eq!(ok(DbSource.run(&waiting).await)?.unwrap().1.len(), 1);
+            assert_eq!(ok(DbSource.workflows().await)?.len(), 2);
+            assert!(ok(DbSource.overdue().await)?.is_empty());
+
+            // A worker that died: running, with a lease in the past.
+            let past = Timestamp::now() - SignedDuration::from_secs(600);
+            db::table("workflow_runs")
+                .filter(col("id").eq(waiting.clone()))
+                .update(db::values! { status: "running", leased_until: past })
+                .await?;
+            let asked = vec![failed.clone(), waiting.clone()];
+            assert_eq!(
+                ok(DbSource.lease_lost(asked).await)?,
+                std::slice::from_ref(&waiting)
+            );
+            assert!(ok(DbSource.lease_lost(vec![]).await)?.is_empty());
+            assert_eq!(ok(DbSource.overdue().await)?[0].id, waiting);
+
+            // Without the audit table nothing is kept and nothing fails.
+            let entry = AuditEntry {
+                run_id: failed.clone(),
+                action: "retry".into(),
+                actor_ip: "::1".into(),
+                detail: Some("step `charge card` had failed".into()),
+            };
+            ok(DbSource.audit(entry.clone()).await)?;
+            assert!(ok(DbSource.audit_log(&failed).await)?.is_empty());
+            let connection = db::default_connection()?;
+            audit::migrate(&connection).await?;
+            audit::migrate(&connection).await?;
+            ok(DbSource.audit(entry).await)?;
+            let log = ok(DbSource.audit_log(&failed).await)?;
+            assert_eq!(log.len(), 1);
+            assert_eq!(log[0].actor_ip.as_deref(), Some("::1"));
+            assert_eq!(ok(DbSource.last_recover().await)?, None);
+
+            // Cancel goes through the framework.
+            assert!(ok(DbSource.cancel(&waiting, "test").await)?);
             Ok(())
         })
         .await

@@ -21,4 +21,4 @@ laravel-rust = { version = "0.1.4", optional = true }
 jiff = "1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "sync"] }

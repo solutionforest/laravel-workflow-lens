@@ -185,7 +185,8 @@ impl Panel {
     /// What the overdue banner and list need, on every page that shows them.
     async fn health(&self, settings: &Settings) -> Result<minijinja::Value, String> {
         let overdue = self.source.overdue().await?;
-        let lost = self.source.lease_lost().await?;
+        let ids = overdue.iter().map(|run| run.id.clone()).collect();
+        let lost = self.source.lease_lost(ids).await?;
         let heartbeat = self.source.last_recover().await?;
         let age = heartbeat
             .as_deref()
@@ -554,7 +555,7 @@ impl Panel {
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
                 let (log, lost) = match (
                     self.source.audit_log(&run.id).await,
-                    self.source.lease_lost().await,
+                    self.source.lease_lost(vec![run.id.clone()]).await,
                 ) {
                     (Ok(log), Ok(lost)) => (log, lost.contains(&run.id)),
                     (Err(e), _) | (_, Err(e)) => return Resp::text(500, &e),

@@ -5,19 +5,93 @@ A library: add it to your app, mount it, and open `/workflows`. Stack: minijinja
 
 ## Install
 
+Needs `laravel-rust` 0.1.4 with the **database** workflow store on the default database connection, and a queue worker.
+
+### 1. Dependency
+Enable the feature that matches your database. The repository is private, so Cargo needs your GitHub credentials (`CARGO_NET_GIT_FETCH_WITH_CLI=true` uses your `git` setup).
+
 ```toml
-workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", features = ["sqlite"] } # or mysql / postgres
+workflow-lens = { git = "https://github.com/solutionforest/workflow-lens", tag = "v0.1.0", features = ["sqlite"] } # or "mysql" (also for MariaDB) / "postgres"
+```
+
+| Database | Feature | `DATABASE_URL` starts with |
+|---|---|---|
+| SQLite | `sqlite` | `sqlite://` |
+| PostgreSQL | `postgres` | `postgres://` |
+| MySQL 8 | `mysql` | `mysql://` |
+| MariaDB | `mysql` | **`mariadb://`** |
+
+**MariaDB must use `mariadb://`** (or `ConnectionConfig::mariadb`). With `mysql://`, Laravel Rust writes MySQL-only upsert SQL and every workflow step fails with a syntax error.
+
+### 2. Migrations
+Alongside your queue tables, add three files to `database/migrations`, named so they run in this order:
+
+```rust
+// 2026_01_01_000000_create_workflow_tables.rs   (the framework's own)
+laravel::workflow::tables!();
 ```
 
 ```rust
-// in your app builder: use `routes`, not `web`. The dashboard guards its own writes,
-// so it needs no session or CSRF middleware.
-.with_routing(|routing, _| {
-    routing.routes(|route| {
-        workflow_lens::mount(route, workflow_lens::Config::default());
-    });
+// 2026_01_01_000002_create_workflow_lens_history.rs   (optional: history that survives prune)
+pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    workflow_lens::history::migrate(connection).await
+}
+```
+
+```rust
+// 2026_01_01_000003_create_workflow_lens_audit.rs   (optional: recovery log and heartbeat)
+pub async fn migrate(connection: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    workflow_lens::audit::migrate(connection).await
+}
+```
+
+Run `migrate` before deploying the listeners below.
+
+### 3. Mount, listen, schedule
+Put this on the application builder that the web server, queue worker and CLI all share:
+
+```rust
+Application::configure()
+    // Keeps history. Register before your other workflow listeners.
+    .with_events(|events, _| workflow_lens::history::listen(events))
+    .with_migrations(laravel::db::migrations!("database/migrations"))
+    .with_schedule(|schedule, _| {
+        schedule
+            .command("workflow:recover")
+            .every_five_minutes()
+            .on_success(workflow_lens::audit::record_recover); // heartbeat
+        schedule.command("workflow:prune").daily();
+    })
+    .with_routing(|routing, _| {
+        // `routes`, not `web`: the dashboard guards its own writes, so it needs no
+        // session or CSRF middleware.
+        routing.routes(|route| {
+            workflow_lens::mount(route, workflow_lens::Config::default());
+        });
+    })
+```
+
+The scheduler needs one cron entry: `* * * * * cd /path/to/app && ./app schedule:run`. Keep `queue:work` running too.
+
+`Config` sets the URL `prefix` (`/workflows`), `settings_path` (`storage/app/workflow-lens.json`, which must be writable and should survive deploys) and the table names `runs_table`, `steps_table`, `waits_table` if you renamed them.
+
+### 4. Access: IP rules and proxies
+**Only localhost can open the dashboard at first, and it starts read-only.** There is no login: IP rules are the only access control. Add your addresses under **Settings** (from localhost, for example over an SSH tunnel), or ship the settings file:
+
+```json
+{ "enabled": true, "read_only": true,
+  "rules": [ { "action": "allow", "cidr": "127.0.0.1" }, { "action": "allow", "cidr": "203.0.113.0/24" } ] }
+```
+
+**Behind a load balancer or reverse proxy, configure trusted proxies**, or every request appears to come from the proxy. If the proxy is on the same host, that is `127.0.0.1`, which the default rules allow: **the dashboard would be open to everyone.**
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["10.0.0.0/8"]); // your proxy's addresses
 })
 ```
+
+Check it before going live: open the Settings page from outside and confirm "Your IP" is your own, or that you get `403`.
 
 ## Screens
 - **Failures**: see [Failures and recovery](#failures-and-recovery).
@@ -135,6 +209,15 @@ Taken from [`examples/app`](examples/app), a real Laravel Rust app running real 
 ## Design and fonts
 The UI follows the laravel.com look: an off-white page in one framed column, thin rules instead of shadows, square corners and small mono labels. It uses [Instrument Sans](https://github.com/Instrument/instrument-sans) and [IBM Plex Mono](https://github.com/IBM/plex) (SIL Open Font License 1.1), embedded in `/assets/lens.css` so nothing loads from a CDN. laravel.com's own typeface is licensed, so it isn't bundled. To change the fonts, replace the files in `assets/fonts/` and run `python3 assets/build-fonts.py`.
 
+## Database tests
+The database tests run on SQLite by default. Point them at a server, whose workflow tables they drop and recreate, with:
+
+```shell
+LENS_TEST_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/lens_test cargo test --features postgres --lib
+```
+
+CI runs them on SQLite, PostgreSQL 16, MySQL 8 and MariaDB 10.11.
+
 ## Alternatives
 [laravel-rust-studio](https://github.com/n7olkachev/laravel-rust-studio) (community, MIT) is a broader inspector (requests, queries, mail, queues) that also lists workflow runs and can resume, retry and cancel them. This crate is only a workflow dashboard, with IP access rules and an on/off panel.
 
@@ -145,4 +228,4 @@ The UI follows the laravel.com look: an off-white page in one framed column, thi
 - Cross-site writes are blocked by requiring the `HX-Request` header on the settings POST.
 
 ## Not yet
-Metrics, charts and notifications are Phase 7. Verified against `examples/app` on SQLite only; MySQL and PostgreSQL are untested.
+Metrics, charts and notifications are Phase 7b.
