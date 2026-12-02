@@ -61,14 +61,25 @@ static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
 ///
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount(route: &mut Router, config: Config) {
-    let _ = WAITS_TABLE.set(config.waits_table.clone());
     let _ = SETTINGS_PATH.set(config.settings_path.clone());
+    let store = Box::new(FileSettings(config.settings_path.clone()));
+    mount_with_store(route, config, store);
+}
+
+/// Register the dashboard with a custom [`SettingsStore`], such as
+/// [`ReadOnlySettings`](crate::ReadOnlySettings) for a locked public demo.
+///
+/// # Panics
+///
+/// Panics if called twice: one app mounts one dashboard.
+pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn SettingsStore>) {
+    let _ = WAITS_TABLE.set(config.waits_table);
     let panel = Panel::new(
         &config.prefix,
         &config.runs_table,
         &config.steps_table,
         Arc::new(DbSource),
-        Box::new(FileSettings(config.settings_path)),
+        store,
     );
     assert!(
         PANEL.set(panel).is_ok(),
@@ -239,11 +250,13 @@ pub(crate) fn runs_table() -> &'static str {
 }
 
 pub(crate) fn active_settings() -> Settings {
-    let path = SETTINGS_PATH
-        .get()
-        .cloned()
-        .unwrap_or_else(|| Config::default().settings_path);
-    FileSettings(path).load()
+    if let Some(path) = SETTINGS_PATH.get() {
+        return FileSettings(path.clone()).load();
+    }
+    if let Some(panel) = PANEL.get() {
+        return panel.settings();
+    }
+    FileSettings(Config::default().settings_path).load()
 }
 
 fn steps_table() -> &'static str {

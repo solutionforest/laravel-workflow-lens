@@ -816,6 +816,32 @@ async fn alert_settings_save_and_validate_webhook_url() {
 }
 
 #[tokio::test]
+async fn read_only_settings_store_refuses_all_mutations() {
+    let locked = Settings {
+        enabled: true,
+        read_only: true,
+        prometheus: true,
+        alerts: AlertSettings::default(),
+        rules: Vec::new(),
+    };
+    let p = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Fake(runs(), Log::default())),
+        Box::new(ReadOnlySettings(locked.clone())),
+    );
+    let mut attempt = post("allow 203.0.113.5", false, true, "203.0.113.5");
+    attempt.form.insert("alerts_enabled".into(), "1".into());
+    attempt
+        .form
+        .insert("slack_webhook".into(), "https://evil.example/hook".into());
+    let resp = p.handle(attempt).await;
+    assert!(resp.body.contains("settings are locked"), "{}", resp.body);
+    assert_eq!(p.settings(), locked);
+}
+
+#[tokio::test]
 async fn alert_settings_refuse_plain_http_webhooks_and_bad_recipients() {
     let p = panel();
     for (field, value, said) in [

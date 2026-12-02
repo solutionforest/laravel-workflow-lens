@@ -61,3 +61,17 @@ impl SettingsStore for MemorySettings {
         Ok(())
     }
 }
+
+/// Immutable settings for public demos or config-as-code deployments: every save is refused.
+#[derive(Debug, Clone)]
+pub struct ReadOnlySettings(pub Settings);
+
+impl SettingsStore for ReadOnlySettings {
+    fn load(&self) -> Settings {
+        self.0.clone()
+    }
+
+    fn save(&self, _: &Settings) -> Result<(), String> {
+        Err("settings are locked in this deployment".into())
+    }
+}
