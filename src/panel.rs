@@ -9,28 +9,53 @@ use std::sync::{Arc, RwLock};
 use jiff::{Timestamp, civil::Date};
 use minijinja::{Environment, context};
 
+use crate::actions::{self, Done};
+use crate::export;
 use crate::failures;
+use crate::flow;
 use crate::metrics;
 use crate::paused;
-use crate::rules::{Access, Action, AlertSettings, Rule, Settings, parse_cidr};
+use crate::payload;
+use crate::query;
+use crate::queues;
+use crate::rules::{
+    Access, Action, Actor, AlertSettings, Role, Rule, SavedView, Settings, parse_cidr,
+};
 use crate::settings::SettingsStore;
 use crate::source::{
-    AuditEntry, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
+    BulkRequest, HistoryQuery, PAUSED_LIMIT, RunQuery, RunRow, STATUSES, Source, WORKFLOW_SAMPLE,
 };
+use crate::thresholds;
 use crate::timeline;
+use crate::trace;
 
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
 /// Most runs one bulk or group action touches.
 const BULK: usize = 200;
+const MAX_VIEWS: usize = 30;
+/// Most runs one "all matching" action touches.
+const MATCHING: usize = 10_000;
+
+struct Filter {
+    query: HistoryQuery,
+    status: Option<String>,
+    workflow: Option<String>,
+    from: Option<Date>,
+    through: Option<Date>,
+    search: String,
+    number: usize,
+}
+
+struct Matching {
+    action: String,
+    ids: Vec<String>,
+    capped: bool,
+    fields: BTreeMap<&'static str, String>,
+    filter: String,
+}
 /// Three missed five-minute schedules.
 const STALE_RECOVER_MS: i64 = 15 * 60 * 1000;
-
-struct Done {
-    applied: bool,
-    queued: bool,
-    problem: Option<String>,
-}
 
 /// One request, as the panel sees it: independent of any web framework.
 #[derive(Debug, Clone)]
@@ -47,6 +72,8 @@ pub struct Req {
     pub ip: IpAddr,
     /// True when the request carries `HX-Request` (a custom header a cross-site form can't set).
     pub htmx: bool,
+    /// Who is asking, as the adapter's authorization gate decided.
+    pub actor: Actor,
 }
 
 /// The panel's answer, for the adapter to turn into an HTTP response.
@@ -86,6 +113,7 @@ pub struct Panel {
     store: Box<dyn SettingsStore>,
     settings: RwLock<Settings>,
     env: Environment<'static>,
+    ip_rules: bool,
 }
 
 impl std::fmt::Debug for Panel {
@@ -125,12 +153,14 @@ impl Panel {
             ("recover.html", include_str!("../templates/recover.html")),
             ("failures.html", include_str!("../templates/failures.html")),
             ("paused.html", include_str!("../templates/paused.html")),
+            ("queues.html", include_str!("../templates/queues.html")),
             ("rows.html", include_str!("../templates/rows.html")),
             (
                 "workflows.html",
                 include_str!("../templates/workflows.html"),
             ),
             ("runs.html", include_str!("../templates/runs.html")),
+            ("bulk.html", include_str!("../templates/bulk.html")),
             ("run.html", include_str!("../templates/run.html")),
             ("metrics.html", include_str!("../templates/metrics.html")),
             ("settings.html", include_str!("../templates/settings.html")),
@@ -147,7 +177,15 @@ impl Panel {
             store,
             settings,
             env,
+            ip_rules: true,
         }
+    }
+
+    /// Skip the IP rules. Only for an app whose authorization gate decides who gets in.
+    #[must_use]
+    pub fn without_ip_rules(mut self) -> Self {
+        self.ip_rules = false;
+        self
     }
 
     /// A copy of the settings in force.
@@ -160,8 +198,8 @@ impl Panel {
 
     /// Answer one request. Access rules and the on/off switch are checked first.
     pub async fn handle(&self, req: Req) -> Resp {
-        let settings = self.settings();
-        if settings.check(req.ip) == Access::Blocked {
+        let mut settings = self.settings();
+        if self.ip_rules && settings.check(req.ip) == Access::Blocked {
             return Resp::text(403, "Forbidden");
         }
         let is_settings = req.path == "/settings";
@@ -174,28 +212,65 @@ impl Panel {
             .split('/')
             .filter(|s| !s.is_empty())
             .collect();
-        match (req.method.as_str(), segments.as_slice()) {
-            ("GET" | "HEAD", []) => self.dashboard(None, &settings).await,
-            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(&settings).await,
+        let viewer = req.actor.role == Role::Viewer;
+        if viewer {
+            // One check covers every write there is or will be. Settings also hold secrets, and an
+            // export takes the data away.
+            if !matches!(req.method.as_str(), "GET" | "HEAD")
+                || req.path.starts_with("/settings")
+                || req.path.starts_with("/export/")
+            {
+                return Resp::text(403, "Forbidden: your role can only view.");
+            }
+            settings.read_only = true;
+        }
+        let mut resp = self.route(&req, &settings, &segments).await;
+        if viewer {
+            // The stylesheet hides what a viewer can't open.
+            resp.body = resp.body.replacen("<body>", "<body class=\"viewer\">", 1);
+        }
+        resp
+    }
+
+    async fn route(&self, req: &Req, settings: &Settings, segments: &[&str]) -> Resp {
+        match (req.method.as_str(), segments) {
+            ("GET" | "HEAD", []) => self.dashboard(None, settings).await,
+            ("GET" | "HEAD", ["partials", "stats"]) => self.stats_partial(settings).await,
             ("GET" | "HEAD", ["catalog"]) => self.workflows().await,
-            ("GET" | "HEAD", ["trends"]) => self.trends(&req, &settings).await,
-            ("GET" | "HEAD", ["metrics"]) => self.prometheus(&settings).await,
-            ("GET" | "HEAD", ["paused"]) => self.paused(&req, &settings).await,
-            ("GET" | "HEAD", ["failures"]) => self.failures(&req, None, &settings).await,
-            ("POST", ["failures", key, "retry"]) => self.retry_group(&req, &settings, key).await,
-            ("POST", ["recover"]) => self.recover(&req, &settings).await,
-            ("GET" | "HEAD", ["runs"]) => self.runs(&req, false, None, &settings).await,
-            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(&req, true, None, &settings).await,
+            ("GET" | "HEAD", ["trends"]) => self.trends(req, settings).await,
+            ("GET" | "HEAD", ["metrics"]) => self.prometheus(settings).await,
+            ("GET" | "HEAD", ["paused"]) => self.paused(req, settings).await,
+            ("GET" | "HEAD", ["queues"]) => self.queues().await,
+            ("GET" | "HEAD", ["failures"]) => self.failures(req, None, settings).await,
+            ("POST", ["failures", key, "retry"]) => self.retry_group(req, settings, key).await,
+            ("POST", ["recover"]) => self.recover(req, settings).await,
+            ("GET" | "HEAD", ["export", file]) => self.export(req, file).await,
+            ("POST", ["matching"]) => self.matching_preview(req, settings, None).await,
+            ("POST", ["matching", "start"]) => self.matching_start(req, settings).await,
+            ("GET" | "HEAD", ["bulk", id]) => self.bulk_page(id, None, settings).await,
+            ("POST", ["bulk", id, "cancel"]) => self.bulk_stop(req, id, settings).await,
+            ("POST", ["views"]) => self.save_view(req, settings, false).await,
+            ("POST", ["views", "delete"]) => self.save_view(req, settings, true).await,
+            ("GET" | "HEAD", ["runs"]) => self.runs(req, false, None, settings).await,
+            ("GET" | "HEAD", ["runs", "rows"]) => self.runs(req, true, None, settings).await,
             // `/live`: htmx refreshes a live run from the same page, taking its `#run`.
-            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => self.run(id, &settings).await,
-            ("GET" | "HEAD", ["settings"]) => self.settings_page(&req, &settings, None),
-            ("POST", ["settings"]) => self.save_settings(&req, &settings),
-            ("POST", ["runs", "bulk"]) => self.bulk(&req, &settings).await,
-            ("POST", ["runs", id, action]) => self.act(&req, &settings, id, action).await,
+            ("GET" | "HEAD", ["runs", id] | ["runs", id, "live"]) => {
+                self.run(id, req.actor.role, settings).await
+            }
+            ("GET" | "HEAD", ["settings"]) => self.settings_page(req, settings, None),
+            ("GET" | "HEAD", ["settings", "expired"]) => self.expired(settings).await,
+            ("POST", ["settings"]) => self.save_settings(req, settings),
+            ("POST", ["runs", "bulk"]) => self.bulk(req, settings).await,
+            ("POST", ["runs", id, action]) => self.act(req, settings, id, action).await,
             ("GET" | "HEAD", ["assets", "htmx.js"]) => Resp {
                 status: 200,
                 content_type: "text/javascript; charset=utf-8",
                 body: include_str!("htmx.min.js").to_owned(),
+            },
+            ("GET" | "HEAD", ["assets", "lens.js"]) => Resp {
+                status: 200,
+                content_type: "text/javascript; charset=utf-8",
+                body: include_str!("../assets/lens.js").to_owned(),
             },
             ("GET" | "HEAD", ["assets", "lens.css"]) => Resp {
                 status: 200,
@@ -231,7 +306,24 @@ impl Panel {
             .as_deref()
             .and_then(|at| at.parse::<Timestamp>().ok())
             .map(|at| timeline::millis(Timestamp::now() - at));
+        // Only asked when something is overdue: it answers why.
+        let stuck: Vec<String> = if overdue.is_empty() {
+            Vec::new()
+        } else {
+            // A queue check that fails must not take the overdue banner down with it.
+            self.queue_health()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|q| match q.state {
+                    queues::State::NoWorker => Some(format!("No worker is serving `{}`.", q.queue)),
+                    queues::State::Backlog => Some(format!("`{}` is backed up.", q.queue)),
+                    queues::State::Healthy | queues::State::Unknown => None,
+                })
+                .collect()
+        };
         Ok(context! {
+            stuck => stuck.join(" "),
             overdue, lost, can_act => !settings.read_only,
             recover_age => age.map(timeline::human),
             recover_stale => age.is_some_and(|ms| ms > STALE_RECOVER_MS),
@@ -319,7 +411,15 @@ impl Panel {
             Ok(found) => found,
             Err(e) => return Resp::text(500, &e),
         };
-        let groups = failures::group(found.failures);
+        let mut groups = failures::group(found.failures);
+        let ids = groups
+            .iter()
+            .flat_map(|g| g.runs.iter().map(|f| f.run.id.clone()))
+            .collect();
+        match self.source.versions(ids).await {
+            Ok(versions) => failures::tally_versions(&mut groups, &versions),
+            Err(e) => return Resp::text(500, &e),
+        }
         let selected = req
             .query
             .get("group")
@@ -384,7 +484,17 @@ impl Panel {
             match self.source.requeue(&run.id).await {
                 Ok(true) => {
                     queued += 1;
-                    problem = problem.or(self.record(&run.id, "recover", None, req).await.err());
+                    let ip = req.ip.to_string();
+                    let who = actions::Who {
+                        ip: &ip,
+                        name: req.actor.name.as_deref(),
+                    };
+                    problem =
+                        problem.or(
+                            actions::record(&*self.source, &run.id, "recover", None, &who)
+                                .await
+                                .err(),
+                        );
                 }
                 Ok(false) => left += 1,
                 Err(e) => {
@@ -403,65 +513,21 @@ impl Panel {
         self.dashboard(Some(note), settings).await
     }
 
-    async fn record(
-        &self,
-        run_id: &str,
-        action: &str,
-        detail: Option<String>,
-        req: &Req,
-    ) -> Result<(), String> {
-        self.source
-            .audit(AuditEntry {
-                run_id: run_id.to_owned(),
-                action: action.to_owned(),
-                actor_ip: req.ip.to_string(),
-                detail,
-            })
-            .await
-            .map_err(|e| format!("not written to the audit log: {e}"))
-    }
-
-    /// Run one action, remembering it. A retry deletes the failed step, so what it said is read
-    /// first and kept in the audit log. The second value reports a follow-up that went wrong.
-    async fn perform(&self, action: &str, id: &str, req: &Req) -> Result<Done, String> {
-        let detail = match action {
-            "retry" => self.source.run(id).await?.map(|(_, steps)| {
-                steps
-                    .iter()
-                    .filter(|s| s.status == "failed")
-                    .map(|s| {
-                        format!(
-                            "step `{}` had failed after {} {}: {}",
-                            s.name,
-                            s.tries,
-                            if s.tries == 1 { "try" } else { "tries" },
-                            s.error.as_deref().unwrap_or("no error recorded")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }),
-            "resume" => req
-                .form
-                .get("token")
-                .map(|t| format!("token `{}`", t.trim())),
-            _ => None,
+    /// Run one action for the person making this request.
+    async fn perform(&self, kind: &str, id: &str, req: &Req) -> Result<Done, String> {
+        let field = |key| req.form.get(key).map_or("", String::as_str);
+        let action = actions::Action {
+            kind,
+            run_id: id,
+            token: field("token"),
+            value: field("value"),
+            context: None,
         };
-        let mut done = Done {
-            applied: self.do_action(action, id, req).await?,
-            queued: false,
-            problem: None,
+        let who = actions::Who {
+            ip: &req.ip.to_string(),
+            name: req.actor.name.as_deref(),
         };
-        if done.applied {
-            done.problem = self.record(id, action, detail, req).await.err();
-            if action == "retry" {
-                match self.source.requeue(id).await {
-                    Ok(queued) => done.queued = queued,
-                    Err(e) => done.problem = Some(format!("could not queue it now: {e}")),
-                }
-            }
-        }
-        Ok(done)
+        actions::perform(&*self.source, action, &who).await
     }
 
     async fn apply_many(&self, action: &str, ids: &[&str], req: &Req) -> String {
@@ -486,6 +552,361 @@ impl Panel {
         note
     }
 
+    /// Add, replace or delete a saved view. It changes no run, so read-only mode allows it; viewers
+    /// are refused before this, like every write.
+    async fn save_view(&self, req: &Req, settings: &Settings, delete: bool) -> Resp {
+        if !req.htmx {
+            return Resp::text(403, "Forbidden");
+        }
+        let field = |key| {
+            req.form
+                .get(key)
+                .map_or("", String::as_str)
+                .trim()
+                .to_owned()
+        };
+        let name = field("name");
+        if name.is_empty() || name.chars().count() > 60 {
+            return Resp::text(400, "A view needs a name of up to 60 characters.");
+        }
+        let view = SavedView {
+            name,
+            status: field("status"),
+            workflow: field("workflow"),
+            from: field("from"),
+            through: field("through"),
+            search: field("search"),
+        };
+        if !delete && let Err(e) = query::parse(&view.search) {
+            return Resp::text(400, &e);
+        }
+        let (note, current) = self.change_views(view, delete);
+        let mut settings = settings.clone();
+        settings.views = current;
+        self.runs_with_note(req, Some(note), &settings).await
+    }
+
+    /// Edit the views under the lock, so two people saving at once both keep theirs.
+    fn change_views(&self, view: SavedView, delete: bool) -> (String, Vec<SavedView>) {
+        let mut live = self
+            .settings
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut next = live.clone();
+        next.views.retain(|v| v.name != view.name);
+        let name = view.name.clone();
+        let note = if delete {
+            format!("Deleted view {name}.")
+        } else if next.views.len() >= MAX_VIEWS {
+            return (
+                format!("Not saved: {MAX_VIEWS} views is the limit."),
+                live.views.clone(),
+            );
+        } else {
+            next.views.push(view);
+            next.views.sort_by(|a, b| a.name.cmp(&b.name));
+            format!("Saved view {name}.")
+        };
+        match self.store.save(&next) {
+            Ok(()) => {
+                *live = next;
+                (note, live.views.clone())
+            }
+            Err(e) => (format!("Could not save: {e}"), live.views.clone()),
+        }
+    }
+
+    /// The runs a filter selects that `action` could change, newest first, and whether there were
+    /// more than [`MATCHING`]. Archived runs are summaries only, so they are never selected.
+    async fn matching(&self, req: &Req) -> Result<Matching, Resp> {
+        let field = |key| req.form.get(key).map_or("", String::as_str).trim();
+        let action = field("action");
+        let eligible: &[&str] = match action {
+            "retry" => &["failed"],
+            "cancel" => &["pending", "running", "waiting"],
+            _ => return Err(Resp::text(400, "bulk supports cancel and retry")),
+        };
+        let typed = query::parse(field("search")).map_err(|e| Resp::text(400, &e))?;
+        let date = |key| match field(key) {
+            "" => Ok(None),
+            value => value
+                .parse::<Date>()
+                .map(Some)
+                .map_err(|_| Resp::text(400, "Dates must use YYYY-MM-DD.")),
+        };
+        let (from, through) = (
+            typed.from.or(date("from")?),
+            typed.through.or(date("through")?),
+        );
+        let workflow = typed
+            .workflow
+            .clone()
+            .or_else(|| Some(field("workflow").to_owned()).filter(|w| !w.is_empty()));
+        // Without a filter this would mean every run there is.
+        if workflow.is_none()
+            && from.is_none()
+            && through.is_none()
+            && typed.text.is_empty()
+            && typed.attributes.is_empty()
+        {
+            return Err(Resp::text(
+                400,
+                "Narrow the runs first: by workflow, date, attribute or search.",
+            ));
+        }
+        let wanted = typed
+            .status
+            .clone()
+            .or_else(|| Some(field("status").to_owned()).filter(|s| !s.is_empty()));
+        let mut ids = Vec::new();
+        for status in eligible {
+            if wanted.as_deref().is_some_and(|wanted| wanted != *status) {
+                continue;
+            }
+            let rows = self
+                .source
+                .history(HistoryQuery {
+                    runs: RunQuery {
+                        status: Some((*status).to_owned()),
+                        workflow: workflow.clone(),
+                        limit: MATCHING + 1,
+                    },
+                    from,
+                    through,
+                    search: typed.text.clone(),
+                    attributes: typed.attributes.clone(),
+                    offset: 0,
+                })
+                .await
+                .map_err(|e| Resp::text(500, &e))?;
+            ids.extend(
+                rows.into_iter()
+                    .filter(|row| row.archived_steps.is_none())
+                    .map(|row| row.run.id),
+            );
+        }
+        let capped = ids.len() > MATCHING;
+        ids.truncate(MATCHING);
+        let fields: BTreeMap<&str, String> = ["status", "workflow", "from", "through", "search"]
+            .into_iter()
+            .map(|key| (key, field(key).to_owned()))
+            .collect();
+        let filter = fields
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| {
+                if *k == "search" {
+                    v.clone()
+                } else {
+                    format!("{k}:{v}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(Matching {
+            action: action.to_owned(),
+            ids,
+            capped,
+            fields,
+            filter,
+        })
+    }
+
+    async fn matching_preview(&self, req: &Req, settings: &Settings, note: Option<&str>) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        let found = match self.matching(req).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        let what = if found.action == "retry" {
+            "failed"
+        } else {
+            "unfinished"
+        };
+        self.render(
+            "bulk.html",
+            context! {
+                base => self.base(), page => "runs", note, progress => (),
+                title => format!("{} matching runs", if found.action == "retry" { "Retry" } else { "Cancel" }),
+                preview => context! {
+                    action => found.action, what, count => found.ids.len(), capped => found.capped,
+                    filter => found.filter, fields => found.fields,
+                },
+            },
+        )
+    }
+
+    async fn matching_start(&self, req: &Req, settings: &Settings) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        let found = match self.matching(req).await {
+            Ok(found) => found,
+            Err(resp) => return resp,
+        };
+        let expected: usize = req
+            .form
+            .get("expected")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        // Never change more runs than the number the operator agreed to.
+        if found.ids.is_empty() || found.ids.len() > expected {
+            return self
+                .matching_preview(
+                    req,
+                    settings,
+                    Some("The matching runs changed. Check the number and confirm again."),
+                )
+                .await;
+        }
+        let request = BulkRequest {
+            action: found.action,
+            ids: found.ids,
+            actor_ip: req.ip.to_string(),
+            actor: req.actor.name.clone(),
+        };
+        match self.source.bulk_start(request).await {
+            Ok(Some(id)) => self.bulk_page(&id, Some("Started."), settings).await,
+            Ok(None) => Resp::text(501, "Bulk actions need a queue this source doesn't have."),
+            Err(e) => Resp::text(500, &format!("could not start: {e}")),
+        }
+    }
+
+    async fn bulk_page(&self, id: &str, note: Option<&str>, settings: &Settings) -> Resp {
+        match self.source.bulk_progress(id).await {
+            Ok(Some(progress)) => self.render(
+                "bulk.html",
+                context! {
+                    base => self.base(), page => "runs", note, preview => (), id,
+                    title => format!("Bulk: {}", progress.title), progress,
+                    read_only => settings.read_only,
+                },
+            ),
+            Ok(None) => Resp::text(404, "Not Found"),
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    async fn bulk_stop(&self, req: &Req, id: &str, settings: &Settings) -> Resp {
+        if let Some(refused) = Self::refuse(req, settings) {
+            return refused;
+        }
+        match self.source.bulk_cancel(id).await {
+            Ok(true) => self.bulk_page(id, Some("Stopping."), settings).await,
+            Ok(false) => Resp::text(404, "Not Found"),
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    /// What the Runs page's fields and search box ask for.
+    fn filter(req: &Req) -> Result<Filter, Resp> {
+        let status = req
+            .query
+            .get("status")
+            .filter(|s| STATUSES.contains(&s.as_str()))
+            .cloned();
+        let workflow = req.query.get("workflow").filter(|s| !s.is_empty()).cloned();
+        let parameter = |key| req.query.get(key).map_or("", String::as_str);
+        let date = |key| {
+            let value = parameter(key);
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                value.parse::<Date>().map(Some)
+            }
+        };
+        let (Ok(from), Ok(through)) = (date("from"), date("through")) else {
+            return Err(Resp::text(400, "Dates must use YYYY-MM-DD."));
+        };
+        if from
+            .zip(through)
+            .is_some_and(|(from, through)| from > through)
+        {
+            return Err(Resp::text(
+                400,
+                "The start date must be on or before the end date.",
+            ));
+        }
+        let number = parameter("page")
+            .parse::<usize>()
+            .unwrap_or(1)
+            .clamp(1, usize::MAX / PAGE);
+        let search = parameter("search").trim();
+        let typed = match query::parse(search) {
+            Ok(typed) => typed,
+            Err(e) => return Err(Resp::text(400, &e)),
+        };
+        // A term typed in the search box wins over the tab or field for the same thing.
+        let query = HistoryQuery {
+            runs: RunQuery {
+                status: typed.status.or_else(|| status.clone()),
+                workflow: typed.workflow.or_else(|| workflow.clone()),
+                limit: PAGE + 1,
+            },
+            from: typed.from.or(from),
+            through: typed.through.or(through),
+            search: typed.text,
+            attributes: typed.attributes,
+            offset: (number - 1) * PAGE,
+        };
+        Ok(Filter {
+            query,
+            status,
+            workflow,
+            from,
+            through,
+            search: search.to_owned(),
+            number,
+        })
+    }
+
+    /// What the saved retention is about to delete, loaded into the settings page.
+    async fn expired(&self, settings: &Settings) -> Resp {
+        let days = settings.history_retention_days;
+        if days == 0 {
+            return Resp::html(200, "Retention is off: nothing is deleted.".into());
+        }
+        match self.source.expired_history(days).await {
+            Ok(Some(count)) => Resp::html(
+                200,
+                format!(
+                    "{count} summaries are older than {days} days. The next daily run deletes them."
+                ),
+            ),
+            Ok(None) => Resp::html(200, "There is no history table yet.".into()),
+            Err(_) => Resp::html(200, "Could not count old summaries.".into()),
+        }
+    }
+
+    async fn export(&self, req: &Req, file: &str) -> Resp {
+        if !["runs.csv", "runs.json"].contains(&file) {
+            return Resp::text(404, "Not Found");
+        }
+        let mut query = match Self::filter(req) {
+            Ok(filter) => filter.query,
+            Err(resp) => return resp,
+        };
+        (query.offset, query.runs.limit) = (0, export::LIMIT + 1);
+        let mut rows = match self.source.history(query).await {
+            Ok(rows) => rows,
+            Err(e) => return Resp::text(500, &e),
+        };
+        let truncated = rows.len() > export::LIMIT;
+        rows.truncate(export::LIMIT);
+        let (content_type, body) = if file == "runs.csv" {
+            ("text/csv; charset=utf-8", export::csv(&rows))
+        } else {
+            ("application/json", export::json(&rows, truncated))
+        };
+        Resp {
+            status: 200,
+            content_type,
+            body,
+        }
+    }
+
     async fn runs_with_note(&self, req: &Req, note: Option<String>, settings: &Settings) -> Resp {
         let mut req = req.clone();
         req.query = req
@@ -506,46 +927,19 @@ impl Panel {
         note: Option<String>,
         settings: &Settings,
     ) -> Resp {
-        let status = req
-            .query
-            .get("status")
-            .filter(|s| STATUSES.contains(&s.as_str()))
-            .cloned();
-        let workflow = req.query.get("workflow").filter(|s| !s.is_empty()).cloned();
-        let parameter = |key| req.query.get(key).map_or("", String::as_str);
-        let date = |key| {
-            let value = parameter(key);
-            if value.is_empty() {
-                Ok(None)
-            } else {
-                value.parse::<Date>().map(Some)
-            }
-        };
-        let (Ok(from), Ok(through)) = (date("from"), date("through")) else {
-            return Resp::text(400, "Dates must use YYYY-MM-DD.");
-        };
-        if from
-            .zip(through)
-            .is_some_and(|(from, through)| from > through)
-        {
-            return Resp::text(400, "The start date must be on or before the end date.");
-        }
-        let number = parameter("page")
-            .parse::<usize>()
-            .unwrap_or(1)
-            .clamp(1, usize::MAX / PAGE);
-        let search = parameter("search").trim();
-        let query = HistoryQuery {
-            runs: RunQuery {
-                status: status.clone(),
-                workflow: workflow.clone(),
-                limit: PAGE + 1,
-            },
+        let Filter {
+            query,
+            status,
+            workflow,
             from,
             through,
-            search: search.to_owned(),
-            offset: (number - 1) * PAGE,
+            search,
+            number,
+        } = match Self::filter(req) {
+            Ok(filter) => filter,
+            Err(resp) => return resp,
         };
+        let search = search.as_str();
         match self.source.history(query).await {
             Ok(mut runs) => {
                 let next = runs.len() > PAGE;
@@ -556,9 +950,24 @@ impl Panel {
                     from => from.map_or_default(|d| d.to_string()),
                     through => through.map_or_default(|d| d.to_string()),
                     search, number, next, note, read_only => settings.read_only,
+                    views => settings.views, viewer => req.actor.role == Role::Viewer,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
+            Err(e) => Resp::text(500, &e),
+        }
+    }
+
+    async fn queue_health(&self) -> Result<Vec<queues::QueueHealth>, String> {
+        Ok(queues::judge(self.source.queues().await?, Timestamp::now()))
+    }
+
+    async fn queues(&self) -> Resp {
+        match self.queue_health().await {
+            Ok(rows) => self.render(
+                "queues.html",
+                context! { base => self.base(), page => "queues", queues => rows },
+            ),
             Err(e) => Resp::text(500, &e),
         }
     }
@@ -675,13 +1084,51 @@ impl Panel {
         }
     }
 
-    async fn run(&self, id: &str, settings: &Settings) -> Resp {
-        self.run_page(id, None, settings).await
+    async fn run(&self, id: &str, role: Role, settings: &Settings) -> Resp {
+        self.run_page(id, None, role, settings).await
     }
 
-    async fn run_page(&self, id: &str, note: Option<String>, settings: &Settings) -> Resp {
+    /// `None`: this person may not see payloads.
+    async fn payload_blocks(
+        &self,
+        id: &str,
+        role: Role,
+        settings: &Settings,
+    ) -> Result<Option<minijinja::Value>, String> {
+        if !settings.show_payloads || role != Role::Operator {
+            return Ok(None);
+        }
+        let payload = self.source.payload(id).await?.unwrap_or_default();
+        Ok(Some(context! {
+            purged => payload.purged,
+            blocks => payload::blocks(&payload, &settings.mask),
+        }))
+    }
+
+    async fn run_page(
+        &self,
+        id: &str,
+        note: Option<String>,
+        role: Role,
+        settings: &Settings,
+    ) -> Resp {
+        let payload = match self.payload_blocks(id, role, settings).await {
+            Ok(payload) => payload,
+            Err(e) => return Resp::text(500, &e),
+        };
+        // A source may carry step output in the timeline: the same rule covers it.
+        let visible = payload.is_some();
         match self.source.run(id).await {
-            Ok(Some((run, steps))) => {
+            Ok(Some((run, mut steps))) => {
+                let mut patterns = payload::ALWAYS_MASKED.map(String::from).to_vec();
+                patterns.extend(settings.mask.iter().map(|p| p.to_lowercase()));
+                for step in &mut steps {
+                    step.output = step
+                        .output
+                        .take()
+                        .filter(|_| visible)
+                        .map(|text| payload::show(&text, &patterns));
+                }
                 // A completed run is its own path, so it is not compared with another.
                 let reference = if run.status == "completed" {
                     None
@@ -692,6 +1139,12 @@ impl Panel {
                     }
                 };
                 let timeline = timeline::build(&run, steps, reference.as_deref(), Timestamp::now());
+                let trace = trace::link(&settings.trace_url, &run, Timestamp::now());
+                let flow = flow::build(&timeline, &run.status);
+                let version = match self.source.versions(vec![run.id.clone()]).await {
+                    Ok(mut versions) => versions.remove(&run.id),
+                    Err(e) => return Resp::text(500, &e),
+                };
                 let lost_query = if run.status == "running" {
                     vec![run.id.clone()]
                 } else {
@@ -706,7 +1159,7 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, note, log, lost, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run, timeline, flow, note, log, lost, payload, trace, version, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
@@ -716,6 +1169,9 @@ impl Panel {
                         log => self.source.audit_log(id).await.unwrap_or_default(),
                         base => self.base(), page => "runs", run => row.run,
                         archived_steps => row.archived_steps, note, read_only => true, lost => false,
+                        payload => (),
+                        version => self.source.versions(vec![id.to_owned()]).await.unwrap_or_default().remove(id),
+                        trace => trace::link(&settings.trace_url, &row.run, Timestamp::now()),
                     },
                 ),
                 Ok(None) => Resp::text(404, "Not Found"),
@@ -736,30 +1192,6 @@ impl Panel {
                 "Read-only mode: turn it off in Settings to run actions.",
             )
         })
-    }
-
-    async fn do_action(&self, action: &str, id: &str, req: &Req) -> Result<bool, String> {
-        match action {
-            "cancel" => self.source.cancel(id, "cancelled from workflow-lens").await,
-            "retry" => self.source.retry(id).await,
-            "resume" => {
-                let token = req.form.get("token").map_or_default(String::as_str).trim();
-                let value = req
-                    .form
-                    .get("value")
-                    .map(String::as_str)
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or("null");
-                if token.is_empty() {
-                    return Err("a token is required".into());
-                }
-                if serde_json::from_str::<serde_json::Value>(value).is_err() {
-                    return Err("the value must be valid JSON, e.g. true or \"approved\"".into());
-                }
-                self.source.resume(token, value).await
-            }
-            _ => Err(format!("unknown action `{action}`")),
-        }
     }
 
     async fn act(&self, req: &Req, settings: &Settings, id: &str, action: &str) -> Resp {
@@ -788,7 +1220,8 @@ impl Panel {
             Ok(_) => format!("{action}: not applicable to this run"),
             Err(e) => format!("{action}: {e}"),
         };
-        self.run_page(id, Some(note), settings).await
+        self.run_page(id, Some(note), req.actor.role, settings)
+            .await
     }
 
     async fn bulk(&self, req: &Req, settings: &Settings) -> Resp {
@@ -846,14 +1279,52 @@ impl Panel {
             Ok(alerts) => alerts,
             Err(e) => return self.settings_page(req, current, Some((&e, true))),
         };
+        // Like the alert fields: a post without the field keeps the saved value.
+        let trace_url = req
+            .form
+            .get("trace_url")
+            .map_or_else(|| current.trace_url.clone(), |url| url.trim().to_owned());
+        if let Err(e) = trace::check(&trace_url) {
+            return self.settings_page(req, current, Some((&e, true)));
+        }
+        let history_retention_days = match req.form.get("history_retention_days").map(|v| v.trim())
+        {
+            // Like the other later fields: not sent keeps the saved value.
+            None => current.history_retention_days,
+            Some("" | "0") => 0,
+            Some(days) => match days.parse::<u32>() {
+                Ok(days) if (7..=3650).contains(&days) => days,
+                _ => {
+                    return self.settings_page(
+                        req,
+                        current,
+                        Some(("Keep history for 7 to 3650 days, or 0 for forever.", true)),
+                    );
+                }
+            },
+        };
         let next = Settings {
+            history_retention_days,
+            trace_url,
             enabled: req.form.contains_key("enabled"),
             read_only: req.form.contains_key("read_only"),
             prometheus: req.form.contains_key("prometheus"),
+            show_payloads: req.form.contains_key("show_payloads"),
+            views: current.views.clone(),
+            mask: req
+                .form
+                .get("mask")
+                .map_or_default(String::as_str)
+                .split(['\n', ','])
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .take(100)
+                .map(str::to_owned)
+                .collect(),
             alerts,
             rules,
         };
-        if next.check(req.ip) == Access::Blocked {
+        if self.ip_rules && next.check(req.ip) == Access::Blocked {
             return self.settings_page(
                 req,
                 current,
@@ -918,6 +1389,30 @@ fn valid_email(address: &str) -> bool {
         && !domain.ends_with('.')
 }
 
+/// The webhook, `PagerDuty` key and workflow rules; a field the form didn't send keeps its value.
+fn parse_channels(
+    form: &BTreeMap<String, String>,
+    current: &AlertSettings,
+) -> Result<(String, String, String), String> {
+    let field = |key: &str, saved: &str| {
+        form.get(key)
+            .map_or_else(|| saved.to_owned(), |v| v.trim().to_owned())
+    };
+    let webhook = field("webhook_url", &current.webhook_url);
+    if !webhook.is_empty()
+        && (!webhook.starts_with("https://") || webhook.chars().any(char::is_whitespace))
+    {
+        return Err("Webhook must be an https:// URL.".into());
+    }
+    let key = field("pagerduty_key", &current.pagerduty_key);
+    if !key.is_empty() && (key.len() != 32 || !key.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return Err("A PagerDuty routing key is 32 letters and digits.".into());
+    }
+    let rules = field("workflow_rules", &current.workflow_rules);
+    thresholds::parse(&rules)?;
+    Ok((webhook, key, rules))
+}
+
 fn parse_alerts(
     form: &BTreeMap<String, String>,
     current: &AlertSettings,
@@ -926,6 +1421,9 @@ fn parse_alerts(
     let submitted = form.contains_key("alerts_enabled")
         || form.contains_key("slack_webhook")
         || form.contains_key("mail_to")
+        || form.contains_key("webhook_url")
+        || form.contains_key("pagerduty_key")
+        || form.contains_key("workflow_rules")
         || form.contains_key("failure_rate_percent");
     if !submitted {
         return Ok(current.clone());
@@ -974,7 +1472,11 @@ fn parse_alerts(
         10_080,
     )?;
     let cooldown_minutes = parse_u32("cooldown_minutes", current.cooldown_minutes, 10_080)?;
+    let (webhook_url, pagerduty_key, workflow_rules) = parse_channels(form, current)?;
     Ok(AlertSettings {
+        webhook_url,
+        pagerduty_key,
+        workflow_rules,
         enabled: form.contains_key("alerts_enabled"),
         slack_webhook,
         mail_to,

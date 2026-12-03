@@ -1,6 +1,11 @@
 //! The panel end to end over a fake [`Source`]: routing, rendering, access rules and actions.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc)] // Test helpers: a panic is a clear failure.
-use laravel_workflow_lens::source::{AuditEntry, BoxFuture, HistoryRow, RunDetail, SourceResult};
+use laravel_workflow_lens::payload::Payload;
+
+use laravel_workflow_lens::queues::QueueFacts;
+use laravel_workflow_lens::source::{
+    AuditEntry, BoxFuture, BulkProgress, BulkRequest, HistoryRow, RunDetail, SourceResult,
+};
 use laravel_workflow_lens::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -133,6 +138,7 @@ fn writable() -> (Panel, Log) {
 
 fn act(path: &str, form: &[(&str, &str)], htmx: bool) -> Req {
     Req {
+        actor: Actor::anonymous(),
         method: "POST".into(),
         path: path.into(),
         query: BTreeMap::new(),
@@ -147,6 +153,7 @@ fn act(path: &str, form: &[(&str, &str)], htmx: bool) -> Req {
 
 fn get(path: &str, ip: &str) -> Req {
     Req {
+        actor: Actor::anonymous(),
         method: "GET".into(),
         path: path.into(),
         query: BTreeMap::new(),
@@ -200,6 +207,7 @@ fn post(rules: &str, enabled: bool, htmx: bool, ip: &str) -> Req {
         form.insert("enabled".into(), "1".into());
     }
     Req {
+        actor: Actor::anonymous(),
         method: "POST".into(),
         path: "/settings".into(),
         query: BTreeMap::new(),
@@ -687,6 +695,7 @@ async fn failures_are_grouped_and_a_group_is_retried_and_audited() {
             run_id: "bbbbbbbb-2".into(),
             action: "retry".into(),
             actor_ip: "127.0.0.1".into(),
+            actor: None,
             detail: Some("step `charge` had failed after 3 tries: declined".into()),
         }]
     );
@@ -823,6 +832,7 @@ async fn read_only_settings_store_refuses_all_mutations() {
         prometheus: true,
         alerts: AlertSettings::default(),
         rules: Vec::new(),
+        ..Settings::default()
     };
     let p = Panel::new(
         "/workflows",
@@ -878,4 +888,631 @@ async fn archived_run_page_renders_its_summary() {
         panel().handle(get("/runs/nope", "127.0.0.1")).await.status,
         404
     );
+}
+
+#[tokio::test]
+async fn a_viewer_can_look_but_not_touch_or_open_settings() {
+    let (p, log) = writable();
+    let viewer = |mut req: Req| {
+        req.actor = Actor::viewer("v@example.com");
+        req
+    };
+    let page = p.handle(viewer(get("/runs/bbbbbbbb-2", "127.0.0.1"))).await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("<body class=\"viewer\">") && !page.body.contains(">Retry<"));
+    assert_eq!(
+        p.handle(viewer(get("/settings", "127.0.0.1"))).await.status,
+        403
+    );
+    for path in [
+        "/runs/bbbbbbbb-2/retry",
+        "/runs/bulk",
+        "/recover",
+        "/failures/x/retry",
+        "/settings",
+    ] {
+        assert_eq!(
+            p.handle(viewer(act(path, &[], true))).await.status,
+            403,
+            "{path}"
+        );
+    }
+    assert!(log.lock().unwrap().is_empty());
+    // The same panel still lets an operator act.
+    assert_eq!(
+        p.handle(act("/runs/bbbbbbbb-2/retry", &[], true))
+            .await
+            .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn the_audit_entry_names_the_operator() {
+    let (p, _, audit) = recovering(false);
+    let mut req = act("/runs/bbbbbbbb-2/retry", &[], true);
+    req.actor = Actor::operator("ops@example.com");
+    p.handle(req).await;
+    assert_eq!(
+        audit.lock().unwrap()[0].actor.as_deref(),
+        Some("ops@example.com")
+    );
+}
+
+#[tokio::test]
+async fn ip_rules_can_be_left_to_the_gate() {
+    let strict = panel();
+    assert_eq!(strict.handle(get("/", "8.8.8.8")).await.status, 403);
+    let gated = panel().without_ip_rules();
+    assert_eq!(gated.handle(get("/", "8.8.8.8")).await.status, 200);
+}
+
+/// One overdue run on a queue nobody serves.
+struct NoWorker;
+
+impl Source for NoWorker {
+    fn runs(&self, _: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn run(&self, _: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![row("late-run-1", "drip", "waiting")]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<QueueFacts>>> {
+        Box::pin(async {
+            Ok(vec![QueueFacts {
+                connection: "database".into(),
+                queue: "emails".into(),
+                workers: Some(vec![]),
+                ..QueueFacts::default()
+            }])
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_queues_page_and_the_overdue_banner_say_why_runs_are_stuck() {
+    let p = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(NoWorker),
+        Box::new(MemorySettings::default()),
+    );
+    let page = p.handle(get("/queues", "127.0.0.1")).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(page.body.contains("No worker") && page.body.contains("emails"));
+    let banner = p.handle(get("/", "127.0.0.1")).await.body;
+    assert!(
+        banner.contains("No worker is serving `emails`."),
+        "{banner}"
+    );
+    // No queue facts: the general advice stays.
+    let general = stuck(true).handle(get("/", "127.0.0.1")).await.body;
+    assert!(general.contains("Check that a queue worker is running"));
+}
+
+/// A run with a secret in its input and in a step result.
+struct Secretive;
+
+impl Source for Secretive {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move {
+            Ok(base().run(&id).await?.map(|(run, mut steps)| {
+                steps[0].error = None;
+                steps[0].output = Some(r#"{"token":"hunter3"}"#.into());
+                (run, steps)
+            }))
+        })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn payload(&self, _: &str) -> BoxFuture<'_, SourceResult<Option<Payload>>> {
+        Box::pin(async {
+            Ok(Some(Payload {
+                input: Some(
+                    r#"{"email":"a@b.c","password":"hunter2","phone":"555-0100","x":"<script>"}"#
+                        .into(),
+                ),
+                ..Payload::default()
+            }))
+        })
+    }
+}
+
+fn secretive(show_payloads: bool) -> Panel {
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            show_payloads,
+            mask: vec!["Phone".into()],
+            ..Settings::default()
+        })
+        .unwrap();
+    Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Secretive),
+        Box::new(store),
+    )
+}
+
+#[tokio::test]
+async fn payloads_are_opt_in_masked_escaped_and_for_operators_only() {
+    let path = "/runs/bbbbbbbb-2";
+    let off = secretive(false).handle(get(path, "127.0.0.1")).await.body;
+    assert!(
+        !off.contains("Payloads") && !off.contains("a@b.c") && !off.contains("hunter"),
+        "{off}"
+    );
+
+    let on = secretive(true).handle(get(path, "127.0.0.1")).await.body;
+    assert!(on.contains("Payloads") && on.contains("a@b.c"), "{on}");
+    for secret in ["hunter2", "hunter3", "555-0100", "<script>\""] {
+        assert!(!on.contains(secret), "{secret}");
+    }
+
+    let mut viewer = get(path, "127.0.0.1");
+    viewer.actor = Actor::viewer("v@example.com");
+    let seen = secretive(true).handle(viewer).await.body;
+    assert!(
+        !seen.contains("a@b.c") && !seen.contains("Payloads"),
+        "{seen}"
+    );
+}
+
+fn search(text: &str) -> Req {
+    let mut req = get("/runs", "127.0.0.1");
+    req.query.insert("search".into(), text.into());
+    req
+}
+
+#[tokio::test]
+async fn the_search_box_understands_terms_and_explains_mistakes() {
+    let p = panel();
+    let body = p.handle(search("status:failed")).await.body;
+    assert!(
+        body.contains("bbbbbbbb-2") && !body.contains("aaaaaaaa-1"),
+        "{body}"
+    );
+    let body = p.handle(search("workflow:*mai*")).await.body;
+    assert!(
+        body.contains("cccccccc-3") && !body.contains("aaaaaaaa-1"),
+        "{body}"
+    );
+    let bad = p.handle(search("status:done")).await;
+    assert_eq!(bad.status, 400);
+    assert!(bad.body.contains("is not a status"));
+}
+
+#[tokio::test]
+async fn views_are_saved_listed_replaced_deleted_and_survive_a_settings_save() {
+    let (p, _) = writable();
+    let save =
+        |name: &str, search: &str| act("/views", &[("name", name), ("search", search)], true);
+    assert_eq!(
+        p.handle(act("/views", &[("name", "x")], false))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(p.handle(save("", "a")).await.status, 400);
+    assert_eq!(p.handle(save("bad", "status:nope")).await.status, 400);
+    let page = p
+        .handle(save("Failed <orders>", "status:failed"))
+        .await
+        .body;
+    assert!(page.contains("Saved view Failed &lt;orders&gt;."), "{page}");
+    assert!(page.contains("search=status%3Afailed"));
+    p.handle(save("Failed <orders>", "status:failed workflow:order*"))
+        .await;
+    assert_eq!(p.settings().views.len(), 1);
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert_eq!(
+        p.settings().views.len(),
+        1,
+        "saving settings must keep views"
+    );
+    p.handle(act("/views/delete", &[("name", "Failed <orders>")], true))
+        .await;
+    assert!(p.settings().views.is_empty());
+
+    // Read-only mode still allows views; a viewer can't touch them.
+    assert_eq!(panel().handle(save("mine", "")).await.status, 200);
+    let mut viewer = save("theirs", "");
+    viewer.actor = Actor::viewer("v@example.com");
+    assert_eq!(p.handle(viewer).await.status, 403);
+    let mut page = get("/runs", "127.0.0.1");
+    page.actor = Actor::viewer("v@example.com");
+    assert!(!p.handle(page).await.body.contains("Save view"));
+}
+
+#[tokio::test]
+async fn a_trace_link_appears_once_a_safe_template_is_saved() {
+    let (p, _) = writable();
+    let run = || get("/runs/aaaaaaaa-1", "127.0.0.1");
+    assert!(!p.handle(run()).await.body.contains("Open trace"));
+    let save = |url: &str| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        req.form.insert("trace_url".into(), url.into());
+        req
+    };
+    let refused = p.handle(save("javascript:alert(1)")).await.body;
+    assert!(refused.contains("must start with http"), "{refused}");
+    assert!(p.settings().trace_url.is_empty());
+    p.handle(save("https://t.example/?id={run_id}&q=\"<x>"))
+        .await;
+    let body = p.handle(run()).await.body;
+    assert!(body.contains("Open trace") && body.contains("rel=\"noopener noreferrer\""));
+    assert!(
+        body.contains("id=aaaaaaaa-1") && !body.contains("\"<x>"),
+        "{body}"
+    );
+    // A save that doesn't carry the field keeps it.
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert!(!p.settings().trace_url.is_empty());
+    // Read-only mode still offers the link.
+    let locked = panel();
+    locked.handle(save("https://t.example/{run_id}")).await;
+    assert!(locked.handle(run()).await.body.contains("Open trace"));
+}
+
+/// Runs that ended on known versions.
+struct Versioned;
+
+impl Source for Versioned {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move { base().run(&id).await })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async move { Ok(ids.into_iter().map(|id| (id, "a1b2<c>".into())).collect()) })
+    }
+}
+
+#[tokio::test]
+async fn failures_and_run_pages_show_the_version_escaped() {
+    let p = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(Versioned),
+        Box::new(MemorySettings::default()),
+    );
+    let failures = p.handle(get("/failures", "127.0.0.1")).await.body;
+    assert!(failures.contains("a1b2&lt;c&gt;\u{a0}×1"), "{failures}");
+    let run = p.handle(get("/runs/bbbbbbbb-2", "127.0.0.1")).await.body;
+    assert!(
+        run.contains("Ended on version") && run.contains("a1b2&lt;c&gt;"),
+        "{run}"
+    );
+    let plain = panel()
+        .handle(get("/runs/bbbbbbbb-2", "127.0.0.1"))
+        .await
+        .body;
+    assert!(!plain.contains("Ended on version"));
+}
+
+/// The fake runs plus a recorded bulk queue.
+#[derive(Default)]
+struct Bulky(Arc<Mutex<Vec<BulkRequest>>>);
+
+impl Source for Bulky {
+    fn runs(&self, q: RunQuery) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async move { base().runs(q).await })
+    }
+    fn run(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<RunDetail>>> {
+        let id = id.to_owned();
+        Box::pin(async move { base().run(&id).await })
+    }
+    fn overdue(&self) -> BoxFuture<'_, SourceResult<Vec<RunRow>>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn cancel(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn retry(&self, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn resume(&self, _: &str, _: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn bulk_start(&self, request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        self.0.lock().unwrap().push(request);
+        Box::pin(async { Ok(Some("b1".into())) })
+    }
+    fn bulk_progress(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        let found = (id == "b1").then(|| BulkProgress {
+            title: "retry 1 runs".into(),
+            percent: 40,
+            failed_jobs: 0,
+            finished: false,
+            cancelled: false,
+        });
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+fn bulky(read_only: bool) -> (Panel, Arc<Mutex<Vec<BulkRequest>>>) {
+    let source = Bulky::default();
+    let log = source.0.clone();
+    let store = MemorySettings::default();
+    store
+        .save(&Settings {
+            read_only,
+            ..Settings::default()
+        })
+        .unwrap();
+    let panel = Panel::new(
+        "/workflows",
+        "workflow_runs",
+        "workflow_steps",
+        Arc::new(source),
+        Box::new(store),
+    );
+    (panel, log)
+}
+
+#[tokio::test]
+async fn all_matching_shows_the_count_first_and_starts_only_what_was_agreed() {
+    let (p, log) = bulky(false);
+    let form = [("action", "retry"), ("workflow", "order")];
+    let preview = p.handle(act("/matching", &form, true)).await.body;
+    assert!(preview.contains("<b>1</b> failed run matches"), "{preview}");
+    assert!(log.lock().unwrap().is_empty(), "a preview changes nothing");
+
+    // Fewer agreed than match now: nothing starts.
+    let mut start = form.to_vec();
+    start.push(("expected", "0"));
+    let body = p.handle(act("/matching/start", &start, true)).await.body;
+    assert!(body.contains("confirm again") && log.lock().unwrap().is_empty());
+
+    start[2] = ("expected", "1");
+    let body = p.handle(act("/matching/start", &start, true)).await.body;
+    assert!(body.contains("Started.") && body.contains("40%"), "{body}");
+    let started = log.lock().unwrap().clone();
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].action, "retry");
+    assert_eq!(started[0].ids, ["bbbbbbbb-2"]);
+
+    // Cancel selects only unfinished runs.
+    let form = [("action", "cancel"), ("search", "workflow:*")];
+    let cancel = p.handle(act("/matching", &form, true)).await.body;
+    assert!(
+        cancel.contains("<b>1</b> unfinished run matches"),
+        "{cancel}"
+    );
+}
+
+#[tokio::test]
+async fn all_matching_needs_a_filter_and_is_guarded() {
+    let (p, log) = bulky(false);
+    for form in [
+        vec![("action", "cancel")],
+        vec![("action", "cancel"), ("status", "waiting")],
+    ] {
+        let r = p.handle(act("/matching", &form, true)).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+    }
+    let form = [
+        ("action", "retry"),
+        ("workflow", "order"),
+        ("expected", "9"),
+    ];
+    assert_eq!(
+        p.handle(act("/matching/start", &form, false)).await.status,
+        403
+    );
+    let (locked, locked_log) = bulky(true);
+    assert_eq!(
+        locked
+            .handle(act("/matching/start", &form, true))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        locked
+            .handle(act("/bulk/b1/cancel", &[], true))
+            .await
+            .status,
+        403
+    );
+    let mut viewer = act("/matching/start", &form, true);
+    viewer.actor = Actor::viewer("v");
+    assert_eq!(p.handle(viewer).await.status, 403);
+    assert!(log.lock().unwrap().is_empty() && locked_log.lock().unwrap().is_empty());
+    assert_eq!(p.handle(get("/bulk/other", "127.0.0.1")).await.status, 404);
+}
+
+#[tokio::test]
+async fn the_run_page_draws_a_flow_chart_with_escaped_names() {
+    let body = secretive(false)
+        .handle(get("/runs/bbbbbbbb-2", "127.0.0.1"))
+        .await
+        .body;
+    assert!(
+        body.contains("<h2>Flow</h2>") && body.contains("class=\"node k-step s-failed"),
+        "{body}"
+    );
+    let live = panel()
+        .handle(get("/runs/cccccccc-3/live", "127.0.0.1"))
+        .await
+        .body;
+    // Inside `#run`, so the live refresh redraws it.
+    assert!(live.find("id=\"run\"") < live.find("<h2>Flow</h2>"));
+    assert!(live.contains("Not finished"));
+}
+
+#[tokio::test]
+async fn alert_channels_and_workflow_rules_are_checked_before_saving() {
+    let (p, _) = writable();
+    let save = |fields: &[(&str, &str)]| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        for (k, v) in fields {
+            req.form.insert((*k).into(), (*v).into());
+        }
+        req
+    };
+    for (field, value, why) in [
+        ("webhook_url", "http://internal/", "https://"),
+        ("pagerduty_key", "short", "32 letters"),
+        ("workflow_rules", "order p95=soon", "line 1"),
+    ] {
+        let body = p.handle(save(&[(field, value)])).await.body;
+        assert!(body.contains(why), "{field}: {body}");
+    }
+    assert_eq!(p.settings().alerts, AlertSettings::default());
+    let key = "0123456789abcdef0123456789abcdef";
+    p.handle(save(&[
+        ("webhook_url", "https://hooks.example/x"),
+        ("pagerduty_key", key),
+        ("workflow_rules", "order.* failure_rate=5"),
+    ]))
+    .await;
+    assert_eq!(p.settings().alerts.pagerduty_key, key);
+    // A save without these fields keeps them.
+    p.handle(save(&[("failure_rate_percent", "20")])).await;
+    assert_eq!(p.settings().alerts.webhook_url, "https://hooks.example/x");
+    assert_eq!(p.settings().alerts.workflow_rules, "order.* failure_rate=5");
+    // Secrets are masked inputs.
+    let page = p.handle(get("/settings", "127.0.0.1")).await.body;
+    assert!(page.contains("type=\"password\" autocomplete=\"off\" name=\"pagerduty_key\""));
+}
+
+#[tokio::test]
+async fn export_follows_the_filter_and_is_not_for_viewers() {
+    let p = panel();
+    let mut req = get("/export/runs.csv", "127.0.0.1");
+    req.query.insert("search".into(), "status:failed".into());
+    let csv = p.handle(req).await;
+    assert_eq!(
+        (csv.status, csv.content_type),
+        (200, "text/csv; charset=utf-8")
+    );
+    assert!(
+        csv.body.contains("bbbbbbbb-2") && !csv.body.contains("aaaaaaaa-1"),
+        "{}",
+        csv.body
+    );
+    let json = p.handle(get("/export/runs.json", "127.0.0.1")).await;
+    assert_eq!(json.content_type, "application/json");
+    assert!(json.body.contains("\"truncated\":false") && json.body.contains("aaaaaaaa-1"));
+    assert_eq!(
+        p.handle(get("/export/other.xml", "127.0.0.1")).await.status,
+        404
+    );
+    assert_eq!(
+        p.handle(get("/export/runs.csv", "8.8.8.8")).await.status,
+        403
+    );
+    for path in ["/export/runs.csv", "/settings/expired"] {
+        let mut viewer = get(path, "127.0.0.1");
+        viewer.actor = Actor::viewer("v");
+        assert_eq!(p.handle(viewer).await.status, 403, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn retention_is_off_by_default_and_refuses_short_periods() {
+    let (p, _) = writable();
+    assert_eq!(p.settings().history_retention_days, 0);
+    let save = |days: &str| {
+        let mut req = post("allow 127.0.0.1", true, true, "127.0.0.1");
+        req.form
+            .insert("history_retention_days".into(), days.into());
+        req
+    };
+    for bad in ["1", "6", "3651", "-5", "x"] {
+        assert!(
+            p.handle(save(bad)).await.body.contains("7 to 3650"),
+            "{bad}"
+        );
+        assert_eq!(p.settings().history_retention_days, 0);
+    }
+    p.handle(save("30")).await;
+    assert_eq!(p.settings().history_retention_days, 30);
+    p.handle(post("allow 127.0.0.1", true, true, "127.0.0.1"))
+        .await;
+    assert_eq!(
+        p.settings().history_retention_days,
+        30,
+        "an absent field keeps it"
+    );
+    let note = p.handle(get("/settings/expired", "127.0.0.1")).await.body;
+    assert!(note.contains("no history table"), "{note}");
+    p.handle(save("0")).await;
+    assert_eq!(p.settings().history_retention_days, 0);
+}
+
+/// Inside the settings form, an htmx element inherits `hx-target="body"` unless it says otherwise,
+/// and its answer would replace the whole page.
+#[tokio::test]
+async fn the_retention_note_loads_into_itself() {
+    let body = panel().handle(get("/settings", "127.0.0.1")).await.body;
+    assert!(
+        body.contains("/settings/expired\" hx-trigger=\"load\" hx-target=\"this\""),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn pages_mark_their_times_and_serve_the_preferences_script() {
+    let p = panel();
+    let runs = p.handle(get("/runs", "127.0.0.1")).await.body;
+    assert!(runs.contains("/workflows/assets/lens.js"));
+    assert!(
+        runs.contains("<time datetime=\"2026-12-02T03:00:00Z\">2026-12-02 03:00:00</time>"),
+        "{runs}"
+    );
+    assert!(runs.contains("data-pref=\"theme\"") && runs.contains("data-pref=\"zone\""));
+    // The date filters are applied in UTC whatever the display shows.
+    assert!(runs.contains("From (UTC)"));
+    let script = p.handle(get("/assets/lens.js", "127.0.0.1")).await;
+    assert_eq!(script.status, 200);
+    assert_eq!(script.content_type, "text/javascript; charset=utf-8");
+    assert!(script.body.contains("lens-theme"));
 }

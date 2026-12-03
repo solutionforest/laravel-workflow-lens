@@ -1,7 +1,9 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}Workflow Lens{% endblock %}</title>
 <link rel="stylesheet" href="{{ base }}/assets/lens.css">
+<script src="{{ base }}/assets/lens.js"></script>
 <script src="{{ base }}/assets/htmx.js" defer></script>
+<script>addEventListener("htmx:configRequest",function(e){var m=document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);if(m){e.detail.headers["X-XSRF-TOKEN"]=decodeURIComponent(m[1])}})</script>
 </head><body>
 <header><div class="bar">
 <a class="brand" href="{{ base }}/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M14.8 14.8 21 21"/><rect x="8" y="8" width="4" height="4" fill="#f53003" stroke="none"/></svg><span>Workflow Lens</span></a>
@@ -11,9 +13,10 @@
 <a href="{{ base }}/runs" {% if page=="runs" %}class="on" aria-current="page"{% endif %}>Runs</a>
 <a href="{{ base }}/failures" {% if page=="failures" %}class="on" aria-current="page"{% endif %}>Failures</a>
 <a href="{{ base }}/paused" {% if page=="paused" %}class="on" aria-current="page"{% endif %}>Paused</a>
+<a href="{{ base }}/queues" {% if page=="queues" %}class="on" aria-current="page"{% endif %}>Queues</a>
 <a href="{{ base }}/trends" {% if page=="metrics" %}class="on" aria-current="page"{% endif %}>Metrics</a>
 <a class="end{% if page=="settings" %} on{% endif %}" href="{{ base }}/settings" {% if page=="settings" %}aria-current="page"{% endif %}>Settings</a></nav>
 </div></header>
 <div class="frame"><main>{% block body %}{% endblock %}</main>
-<footer><span>Workflow Lens</span><span>Laravel Rust durable workflows</span></footer></div>
+<footer><span>Workflow Lens</span><span class="prefs"><span class="keys">/ search · j k move · enter open</span><button type="button" data-pref="zone">Time: UTC</button><button type="button" data-pref="theme">Theme: auto</button></span></footer></div>
 </body></html>

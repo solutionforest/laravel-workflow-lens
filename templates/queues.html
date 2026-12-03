@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block body %}
+<section class="head"><p class="eyebrow">Queues</p><h1>Queues and workers</h1>
+<p class="sub">Why a run is not moving: no worker, or too much work.</p></section>
+<div id="queues" hx-get="{{ base }}/queues" hx-trigger="every 5s" hx-select="#queues" hx-target="this" hx-swap="outerHTML" hx-disinherit="*">
+<section class="section"><div class="panel">{% if queues %}<table><thead><tr><th>Queue</th><th>Health</th><th>Ready</th><th>Delayed</th><th>Running</th><th>Oldest ready</th><th>Failed jobs</th><th>Workers</th></tr></thead><tbody>
+{% for q in queues %}<tr><td><b>{{ q.queue }}</b><span class="id">{{ q.connection }}</span></td>
+<td><span class="pill q-{{ q.state }}"><span class="dot"></span>{{ {"no_worker": "No worker", "backlog": "Backlog", "healthy": "Healthy", "unknown": "Unknown"}[q.state] }}</span><span class="id">{{ q.detail }}</span></td>
+<td class="num">{{ "—" if q.pending is none else q.pending }}</td><td class="num">{{ "—" if q.delayed is none else q.delayed }}</td><td class="num">{{ "—" if q.running is none else q.running }}</td>
+<td class="num">{{ q.oldest or "—" }}</td><td class="num">{{ "—" if q.failed_jobs is none else q.failed_jobs }}</td><td class="num">{{ "—" if q.workers is none else q.workers }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<div class="empty">No queues to report yet.</div>{% endif %}</div>
+<p class="muted">A queue is listed when a workflow run uses it or a worker serves it. "—" means the queue driver can't tell.</p></section>
+</div>
+{% endblock %}

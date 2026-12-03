@@ -37,6 +37,8 @@ fn demo_settings() -> Settings {
         prometheus: true,
         alerts: AlertSettings::default(),
         rules: Vec::new(),
+        // Payloads stay off on a public demo.
+        ..Settings::default()
     }
 }
 

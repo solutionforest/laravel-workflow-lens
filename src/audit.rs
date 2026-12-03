@@ -11,6 +11,15 @@ use crate::source::{AuditEntry, AuditRow};
 const TABLE: &str = "workflow_lens_audit";
 const HEARTBEAT: &str = "heartbeat";
 
+/// `action`, `actor_ip`, `detail`, `created_at`, then the name (or `action` again).
+type LogRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Timestamp,
+    Option<String>,
+);
+
 /// Create the audit table. Call from an application migration.
 ///
 /// # Errors
@@ -25,10 +34,19 @@ pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
                 table.string("run_id").length(36);
                 table.string("action").length(16);
                 table.string("actor_ip").length(45).nullable();
+                table.string("actor").nullable();
                 table.text("detail").nullable();
                 table.timestamp("created_at");
                 table.index(["run_id", "id"]);
                 table.index(["action", "created_at"]);
+            })
+            .await?;
+    } else if !connection.schema().has_column(TABLE, "actor").await? {
+        // A table made before authorization gates: add the name column.
+        connection
+            .schema()
+            .alter(TABLE, |table| {
+                table.string("actor").nullable();
             })
             .await?;
     }
@@ -58,28 +76,41 @@ pub async fn record_recover(_: Event<TaskResult>) -> laravel::Result<()> {
         .filter(col("action").eq(HEARTBEAT))
         .delete()
         .await?;
-    insert("", HEARTBEAT, None, None).await
+    insert("", HEARTBEAT, None, None, None).await
 }
 
 async fn installed() -> laravel::Result<bool> {
     db::default_connection()?.schema().has_table(TABLE).await
 }
 
+async fn has_actor() -> laravel::Result<bool> {
+    db::default_connection()?
+        .schema()
+        .has_column(TABLE, "actor")
+        .await
+}
+
 async fn insert(
     run_id: &str,
     action: &str,
     actor_ip: Option<&str>,
+    actor: Option<&str>,
     detail: Option<&str>,
 ) -> laravel::Result<()> {
-    db::table(TABLE)
-        .insert(db::values! {
-            run_id: run_id,
-            action: action,
-            actor_ip: actor_ip,
-            detail: detail,
-            created_at: Timestamp::now(),
-        })
-        .await?;
+    let mut values = db::values! {
+        run_id: run_id,
+        action: action,
+        actor_ip: actor_ip,
+        detail: detail,
+        created_at: Timestamp::now(),
+    };
+    // Until the app migrates, an older table keeps working without the name.
+    if let Some(actor) = actor
+        && has_actor().await?
+    {
+        values = values.set("actor", actor.to_owned());
+    }
+    db::table(TABLE).insert(values).await?;
     Ok(())
 }
 
@@ -91,6 +122,7 @@ pub(crate) async fn write(entry: AuditEntry) -> laravel::Result<()> {
         &entry.run_id,
         &entry.action,
         Some(&entry.actor_ip),
+        entry.actor.as_deref(),
         entry.detail.as_deref(),
     )
     .await
@@ -100,8 +132,12 @@ pub(crate) async fn log(run_id: &str) -> laravel::Result<Vec<AuditRow>> {
     if !installed().await? {
         return Ok(Vec::new());
     }
-    let rows: Vec<(String, Option<String>, Option<String>, Timestamp)> = db::table(TABLE)
-        .select(["action", "actor_ip", "detail", "created_at"])
+    let actor = has_actor().await?;
+    let mut columns = vec!["action", "actor_ip", "detail", "created_at"];
+    // An older table has no name column; selecting `action` again keeps one row shape.
+    columns.push(if actor { "actor" } else { "action" });
+    let rows: Vec<LogRow> = db::table(TABLE)
+        .select(columns)
         .filter(col("run_id").eq(run_id))
         .order_by(col("id"))
         .limit(200)
@@ -109,9 +145,10 @@ pub(crate) async fn log(run_id: &str) -> laravel::Result<Vec<AuditRow>> {
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(action, actor_ip, detail, at)| AuditRow {
+        .map(|(action, actor_ip, detail, at, name)| AuditRow {
             action,
             actor_ip,
+            actor: name.filter(|_| actor),
             detail,
             created_at: at.to_string(),
         })

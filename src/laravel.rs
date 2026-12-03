@@ -1,28 +1,33 @@
 //! Laravel Rust adapter: mounts the dashboard on the app's router and reads runs through the
 //! configured workflow `Store`, so any store works (database, memory, custom).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use jiff::{SignedDuration, Timestamp};
+use laravel::config::queue::FailedJobs;
 use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::view::Html;
 use laravel::workflow::{self, RunId};
 
 use crate::audit;
+use crate::bulk;
 use crate::history;
 use crate::metrics;
 use crate::panel::{Panel, Req};
 use crate::paused;
-use crate::rules::Settings;
+use crate::payload::Payload;
+use crate::queues::{QueueFacts, Sizes};
+use crate::rules::{Actor, Settings};
 use crate::settings::{FileSettings, SettingsStore};
 use crate::source::{
-    AuditEntry, AuditRow, BoxFuture, Failure, Failures, HistoryQuery, HistoryRow, MetricSeries,
-    PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source, SourceResult, StepRow,
-    WORKFLOW_SAMPLE, WorkflowSummary,
+    AuditEntry, AuditRow, BoxFuture, BulkProgress, BulkRequest, Failure, Failures, HistoryQuery,
+    HistoryRow, MetricSeries, PAUSED_LIMIT, Paused, PausedEntry, RunQuery, RunRow, Source,
+    SourceResult, StepRow, WORKFLOW_SAMPLE, WorkflowSummary,
 };
+use crate::workers;
 
 /// How the app mounts the dashboard.
 #[derive(Debug, Clone)]
@@ -54,6 +59,37 @@ impl Default for Config {
 static PANEL: OnceLock<Panel> = OnceLock::new();
 static WAITS_TABLE: OnceLock<String> = OnceLock::new();
 static SETTINGS_PATH: OnceLock<PathBuf> = OnceLock::new();
+static GATE: OnceLock<Gate> = OnceLock::new();
+static IGNORE_IP_RULES: OnceLock<()> = OnceLock::new();
+
+/// What an authorization gate returns: who this is, or `None` to refuse.
+pub type GateFuture<'a> = BoxFuture<'a, laravel::Result<Option<Actor>>>;
+
+pub(crate) type Gate = Arc<dyn for<'a> Fn(&'a Request) -> GateFuture<'a> + Send + Sync>;
+
+/// Decide who may open the dashboard, with your app's own authentication and policies. Call it
+/// before [`mount`], and mount in `routing.web` so the session is available.
+/// [`WorkflowLens::authorize`](crate::WorkflowLens::authorize) does both for you.
+///
+/// The IP rules still apply unless you also call [`ignore_ip_rules`]. The Prometheus endpoint
+/// and static assets don't ask the gate, because a scraper has no session.
+pub fn authorize<F>(gate: F)
+where
+    F: for<'a> Fn(&'a Request) -> GateFuture<'a> + Send + Sync + 'static,
+{
+    set_gate(Arc::new(gate));
+}
+
+pub(crate) fn set_gate(gate: Gate) {
+    // The dashboard mounts once per process, so the first gate wins.
+    let _ = GATE.set(gate);
+}
+
+/// Let the gate alone decide who gets in. Call before [`mount`]. It has no effect without a gate,
+/// so removing the gate can never open the dashboard to everyone.
+pub fn ignore_ip_rules() {
+    let _ = IGNORE_IP_RULES.set(());
+}
 
 /// Register the dashboard. Call it from the app's routes, e.g. `laravel_workflow_lens::mount(route, Config::default())`.
 ///
@@ -73,6 +109,7 @@ pub fn mount(route: &mut Router, config: Config) {
 ///
 /// Panics if called twice: one app mounts one dashboard.
 pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn SettingsStore>) {
+    use_tables(&config);
     let _ = WAITS_TABLE.set(config.waits_table);
     let panel = Panel::new(
         &config.prefix,
@@ -81,6 +118,11 @@ pub fn mount_with_store(route: &mut Router, config: Config, store: Box<dyn Setti
         Arc::new(DbSource),
         store,
     );
+    let panel = if IGNORE_IP_RULES.get().is_some() && GATE.get().is_some() {
+        panel.without_ip_rules()
+    } else {
+        panel
+    };
     assert!(
         PANEL.set(panel).is_ok(),
         "laravel_workflow_lens::mount was called twice"
@@ -100,12 +142,21 @@ struct PostForm {
     alerts_enabled: Option<String>,
     slack_webhook: Option<String>,
     mail_to: Option<String>,
+    workflow_rules: Option<String>,
+    pagerduty_key: Option<String>,
+    webhook_url: Option<String>,
     failure_rate_percent: Option<String>,
     min_runs: Option<String>,
     overdue_threshold: Option<String>,
     heartbeat_max_age_minutes: Option<String>,
     cooldown_minutes: Option<String>,
     rules: Option<String>,
+    history_retention_days: Option<String>,
+    expected: Option<String>,
+    trace_url: Option<String>,
+    name: Option<String>,
+    show_payloads: Option<String>,
+    mask: Option<String>,
     token: Option<String>,
     value: Option<String>,
     action: Option<String>,
@@ -130,15 +181,24 @@ async fn save(mut request: Request) -> laravel::Result<Response> {
         ("enabled", form.enabled),
         ("read_only", form.read_only),
         ("prometheus", form.prometheus),
+        ("show_payloads", form.show_payloads),
+        ("mask", form.mask),
         ("alerts_enabled", form.alerts_enabled),
         ("slack_webhook", form.slack_webhook),
         ("mail_to", form.mail_to),
+        ("workflow_rules", form.workflow_rules),
+        ("pagerduty_key", form.pagerduty_key),
+        ("webhook_url", form.webhook_url),
         ("failure_rate_percent", form.failure_rate_percent),
         ("min_runs", form.min_runs),
         ("overdue_threshold", form.overdue_threshold),
         ("heartbeat_max_age_minutes", form.heartbeat_max_age_minutes),
         ("cooldown_minutes", form.cooldown_minutes),
         ("rules", form.rules),
+        ("history_retention_days", form.history_retention_days),
+        ("expected", form.expected),
+        ("trace_url", form.trace_url),
+        ("name", form.name),
         ("token", form.token),
         ("value", form.value),
         ("action", form.action),
@@ -171,14 +231,27 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
             .map(|(k, v)| (decode(k), decode(v)))
             .collect()
     });
+    let path = if path.is_empty() { "/" } else { path };
+    let actor = match GATE.get() {
+        // A scraper has no session; `/metrics` keeps its own switch and the IP rules. Without
+        // IP rules there would be nothing left to guard it, so then the gate is asked.
+        Some(_)
+            if path.starts_with("/assets/")
+                || (path == "/metrics" && IGNORE_IP_RULES.get().is_none()) =>
+        {
+            Actor::anonymous()
+        }
+        Some(gate) => match gate(request).await? {
+            Some(actor) => actor,
+            None => return Ok((StatusCode::FORBIDDEN, "Forbidden").into_response()),
+        },
+        None => Actor::anonymous(),
+    };
     let resp = panel
         .handle(Req {
+            actor,
             method: request.method().to_string(),
-            path: if path.is_empty() {
-                "/".into()
-            } else {
-                path.into()
-            },
+            path: path.into(),
             query,
             form,
             ip: request.ip(),
@@ -194,6 +267,17 @@ async fn respond(request: &Request, form: BTreeMap<String, String>) -> laravel::
     response
         .headers_mut()
         .insert("cache-control", "no-store".parse().expect("static header"));
+    if resp.status == 200
+        && let Some(name) = path.strip_prefix("/export/")
+        && matches!(name, "runs.csv" | "runs.json")
+    {
+        response.headers_mut().insert(
+            "content-disposition",
+            format!("attachment; filename=\"{name}\"")
+                .parse()
+                .expect("a name from a fixed list"),
+        );
+    }
     Ok(response)
 }
 
@@ -241,8 +325,20 @@ pub(crate) const COLUMNS: [&str; 7] = [
     "finished_at",
 ];
 
+/// The runs and steps tables, also for processes that serve no routes, such as queue workers.
+static TABLES: OnceLock<(String, String)> = OnceLock::new();
+
+pub(crate) fn use_tables(config: &Config) {
+    let _ = TABLES.set((config.runs_table.clone(), config.steps_table.clone()));
+}
+
 fn table() -> &'static str {
-    PANEL.get().map_or("workflow_runs", |p| p.runs_table())
+    TABLES.get().map_or("workflow_runs", |t| &t.0)
+}
+
+/// Where settings are saved, for processes that run schedules but never mount routes.
+pub(crate) fn use_settings_path(path: &std::path::Path) {
+    let _ = SETTINGS_PATH.set(path.to_path_buf());
 }
 
 pub(crate) fn runs_table() -> &'static str {
@@ -260,7 +356,7 @@ pub(crate) fn active_settings() -> Settings {
 }
 
 fn steps_table() -> &'static str {
-    PANEL.get().map_or("workflow_steps", |p| p.steps_table())
+    TABLES.get().map_or("workflow_steps", |t| &t.1)
 }
 
 fn waits_table() -> &'static str {
@@ -334,6 +430,120 @@ async fn queue_advance(id: RunId) -> laravel::Result<bool> {
         .display_name(format!("workflow {workflow}"))
         .await?;
     Ok(true)
+}
+
+/// The queues unfinished runs use plus the ones workers serve, each with what the framework's
+/// queue manager can count.
+async fn queue_facts() -> laravel::Result<Vec<QueueFacts>> {
+    let mut names: BTreeSet<(String, String)> = db::table(table())
+        .select(["connection", "queue"])
+        .filter(col("status").is_in(["pending", "running", "waiting"]))
+        .distinct()
+        .limit(100)
+        .get()
+        .await?
+        .into_iter()
+        .collect();
+    let workers = workers::all().await?;
+    names.extend(
+        workers
+            .iter()
+            .flatten()
+            .map(|(connection, queue, _)| (connection.clone(), queue.clone())),
+    );
+
+    let config = laravel::config();
+    let failed = match &config.queue.failed {
+        FailedJobs::Database(failed) => {
+            let connection = match &failed.connection {
+                Some(name) => db::connection(name)?,
+                None => db::default_connection()?,
+            };
+            connection
+                .schema()
+                .has_table(failed.table.as_str())
+                .await?
+                .then_some((connection, failed.table.clone()))
+        }
+        _ => None,
+    };
+
+    let manager = laravel::queue::manager();
+    let mut facts = Vec::new();
+    for (connection, queue) in names {
+        // A queue whose backend is down or no longer configured still gets its row.
+        let sizes = manager.sizes(&connection, &queue).await.ok().flatten();
+        let failed_jobs = match &failed {
+            Some((database, table)) => Some(
+                database
+                    .table(table.as_str())
+                    .filter(
+                        col("connection").eq(connection.as_str()) & col("queue").eq(queue.as_str()),
+                    )
+                    .count()
+                    .await?,
+            ),
+            None => None,
+        };
+        facts.push(QueueFacts {
+            workers: workers.as_ref().map(|all| {
+                all.iter()
+                    .filter(|(c, q, _)| *c == connection && *q == queue)
+                    .map(|(_, _, seen)| seen.to_string())
+                    .collect()
+            }),
+            sizes: sizes.map(|s| Sizes {
+                pending: s.pending,
+                delayed: s.delayed,
+                running: s.reserved,
+                oldest: s.oldest_pending.map(|t| t.to_string()),
+            }),
+            failed_jobs,
+            connection,
+            queue,
+        });
+    }
+    Ok(facts)
+}
+
+type PayloadRow = (String, String, Option<String>, String, bool);
+
+/// The run's stored JSON. Reads only the `logged` half of the context: what an app marked hidden
+/// stays in the database.
+async fn stored_payload(id: &str) -> laravel::Result<Option<Payload>> {
+    let rows: Vec<PayloadRow> = db::table(table())
+        .select(["input", "context", "output", "status", "purge_data"])
+        .filter(col("id").eq(id))
+        .limit(1)
+        .get()
+        .await?;
+    let Some((input, context, output, status, purge)) = rows.into_iter().next() else {
+        return Ok(None);
+    };
+    let logged = serde_json::from_str::<serde_json::Value>(&context)
+        .ok()
+        .and_then(|mut context| context.get_mut("logged").map(serde_json::Value::take))
+        .filter(|logged| logged.as_object().is_some_and(|map| !map.is_empty()));
+    let steps: Vec<(String, Option<String>)> = db::table(steps_table())
+        .select(["name", "output"])
+        .filter(col("run_id").eq(id) & !col("output").is_null())
+        .order_by(col("started_at"))
+        .limit(200)
+        .get()
+        .await?;
+    let purged = purge && !["pending", "running", "waiting"].contains(&status.as_str());
+    Ok(Some(Payload {
+        input: (!purged).then_some(input),
+        context: logged.map(|logged| logged.to_string()),
+        output: output.filter(|output| output != "null"),
+        steps: steps
+            .into_iter()
+            .filter_map(|(name, output)| Some((name, output?)))
+            // A step that returns nothing stores `null`.
+            .filter(|(_, output)| output != "null")
+            .collect(),
+        purged,
+    }))
 }
 
 impl Source for DbSource {
@@ -500,6 +710,42 @@ impl Source for DbSource {
                 .await
                 .map_err(|e| e.to_string())
         })
+    }
+
+    fn bulk_start(&self, request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async move {
+            bulk::start(request)
+                .await
+                .map(Some)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn bulk_progress(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        let id = id.to_owned();
+        Box::pin(async move { bulk::progress(&id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn bulk_cancel(&self, id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        let id = id.to_owned();
+        Box::pin(async move { bulk::cancel(&id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn expired_history(&self, days: u32) -> BoxFuture<'_, SourceResult<Option<u64>>> {
+        Box::pin(async move { history::expired(days).await.map_err(|e| e.to_string()) })
+    }
+
+    fn versions(&self, ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async move { history::versions(&ids).await.map_err(|e| e.to_string()) })
+    }
+
+    fn payload(&self, id: &str) -> BoxFuture<'_, SourceResult<Option<Payload>>> {
+        let id = id.to_owned();
+        Box::pin(async move { stored_payload(&id).await.map_err(|e| e.to_string()) })
+    }
+
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<QueueFacts>>> {
+        Box::pin(async { queue_facts().await.map_err(|e| e.to_string()) })
     }
 
     fn paused(&self) -> BoxFuture<'_, SourceResult<Paused>> {
@@ -737,6 +983,21 @@ mod tests {
         result.map_err(laravel::Error::msg)
     }
 
+    async fn stored_payloads(failed: &str) -> laravel::Result<()> {
+        // Stored payloads: only the logged half of the context is ever read.
+        db::table("workflow_runs")
+            .filter(col("id").eq(failed.to_owned()))
+            .update(db::values! {
+                context: r#"{"logged":{"tenant":"acme"},"hidden":{"session":"do-not-show"}}"#,
+            })
+            .await?;
+        let stored = ok(DbSource.payload(failed).await)?.expect("the run");
+        assert!(stored.input.is_some() && !stored.purged);
+        assert_eq!(stored.context.as_deref(), Some(r#"{"tenant":"acme"}"#));
+        assert!(ok(DbSource.payload("missing").await)?.is_none());
+        Ok(())
+    }
+
     /// Every query the dashboard writes itself, against whichever database is under test.
     #[tokio::test]
     async fn listing_failures_paused_overdue_lease_and_audit_queries() -> laravel::Result<()> {
@@ -786,6 +1047,7 @@ mod tests {
                 run_id: failed.clone(),
                 action: "retry".into(),
                 actor_ip: "::1".into(),
+                actor: Some("ops@example.com".into()),
                 detail: Some("step `charge card` had failed".into()),
             };
             ok(DbSource.audit(entry.clone()).await)?;
@@ -793,14 +1055,106 @@ mod tests {
             let connection = db::default_connection()?;
             audit::migrate(&connection).await?;
             audit::migrate(&connection).await?;
+            let entry_again = entry.clone();
             ok(DbSource.audit(entry).await)?;
             let log = ok(DbSource.audit_log(&failed).await)?;
             assert_eq!(log.len(), 1);
             assert_eq!(log[0].actor_ip.as_deref(), Some("::1"));
+            assert_eq!(log[0].actor.as_deref(), Some("ops@example.com"));
+
+            // A table from before the name column keeps working, then gains it on migrate.
+            connection
+                .schema()
+                .alter("workflow_lens_audit", |table| {
+                    table.drop_column("actor");
+                })
+                .await?;
+            let log = ok(DbSource.audit_log(&failed).await)?;
+            assert_eq!(log[0].actor, None);
+            ok(DbSource
+                .audit(AuditEntry {
+                    action: "cancel".into(),
+                    actor: Some("x".into()),
+                    ..entry_again.clone()
+                })
+                .await)?;
+            audit::migrate(&connection).await?;
+            ok(DbSource.audit(entry_again.clone()).await)?;
+            let log = ok(DbSource.audit_log(&failed).await)?;
+            assert_eq!(log.len(), 3);
+            assert_eq!(log[2].actor.as_deref(), Some("ops@example.com"));
             assert_eq!(ok(DbSource.last_recover().await)?, None);
+
+            stored_payloads(&failed).await?;
+
+            // Queue facts: the app's queue for unfinished runs, and a worker's heartbeat.
+            let before = ok(DbSource.queues().await)?;
+            assert_eq!(before.len(), 1, "{before:?}");
+            assert_eq!(before[0].workers, None);
+            workers::migrate(&connection).await?;
+            let queues = vec!["default".to_owned(), "mail".to_owned()];
+            let now = Timestamp::now();
+            workers::record("w1", "database", &queues, now).await?;
+            workers::record("w1", "database", &queues, now).await?;
+            let after = ok(DbSource.queues().await)?;
+            let mail = after
+                .iter()
+                .find(|q| q.queue == "mail")
+                .expect("the worker's queue");
+            assert_eq!(mail.workers.as_ref().map(Vec::len), Some(1));
 
             // Cancel goes through the framework.
             assert!(ok(DbSource.cancel(&waiting, "test").await)?);
+            Ok(())
+        })
+        .await
+    }
+
+    /// A bulk action is a framework job batch: it acts on each run, audits it, and reports done.
+    #[tokio::test]
+    async fn a_bulk_retry_runs_as_a_job_batch() -> laravel::Result<()> {
+        let (builder, _guard) = test_db::builder().await;
+        let app = builder.create();
+        app.scope(async || {
+            test_db::fresh().await?;
+            test_db::queue_tables().await?;
+            audit::migrate(&db::default_connection()?).await
+        })
+        .await?;
+        GATEWAY_UP.store(false, Ordering::SeqCst);
+        let first = app.workflow(Charge).await.id().to_string();
+        let second = app.workflow(Charge).await.id().to_string();
+        GATEWAY_UP.store(true, Ordering::SeqCst);
+
+        app.scope(async || {
+            let request = BulkRequest {
+                action: "retry".into(),
+                // An unknown run is skipped, not an error.
+                ids: vec![first.clone(), second.clone(), RunId::generate().to_string()],
+                actor_ip: "::1".into(),
+                actor: Some("ops@example.com".into()),
+            };
+            let id = ok(DbSource.bulk_start(request).await)?.expect("a batch");
+            let progress = ok(DbSource.bulk_progress(&id).await)?.expect("our batch");
+            assert_eq!(progress.title, "retry 3 runs");
+            assert!(
+                progress.finished && progress.failed_jobs == 0,
+                "{progress:?}"
+            );
+            for run in [&first, &second] {
+                let (run_row, _) = ok(DbSource.run(run).await)?.expect("the run");
+                assert_eq!(run_row.status, "completed");
+                let log = ok(DbSource.audit_log(run).await)?;
+                assert_eq!(log.len(), 1);
+                assert_eq!(log[0].actor.as_deref(), Some("ops@example.com"));
+                let detail = log[0].detail.as_deref().unwrap_or_default();
+                assert!(detail.starts_with("bulk: step `charge card`"), "{detail}");
+            }
+            // The app's own batches, and nonsense, are not ours to show or stop.
+            assert!(ok(DbSource.bulk_progress("nonsense").await)?.is_none());
+            assert!(!ok(DbSource
+                .bulk_cancel(&RunId::generate().to_string())
+                .await)?);
             Ok(())
         })
         .await

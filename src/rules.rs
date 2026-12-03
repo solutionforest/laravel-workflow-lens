@@ -3,6 +3,54 @@
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
+/// What a signed-in person may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Sees runs. Changes nothing, and can't open Settings.
+    Viewer,
+    /// Also retries, cancels, resumes, recovers and edits settings.
+    Operator,
+}
+
+/// Who a request comes from. Without an authorization gate every request that passes the IP
+/// rules is an unnamed operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    /// What they may do.
+    pub role: Role,
+    /// Written to the audit log, such as an email address.
+    pub name: Option<String>,
+}
+
+impl Actor {
+    /// An operator with no name.
+    #[must_use]
+    pub const fn anonymous() -> Self {
+        Self {
+            role: Role::Operator,
+            name: None,
+        }
+    }
+
+    /// An operator, named in the audit log.
+    #[must_use]
+    pub fn operator(name: impl Into<String>) -> Self {
+        Self {
+            role: Role::Operator,
+            name: Some(name.into()),
+        }
+    }
+
+    /// Someone who may look but not touch.
+    #[must_use]
+    pub fn viewer(name: impl Into<String>) -> Self {
+        Self {
+            role: Role::Viewer,
+            name: Some(name.into()),
+        }
+    }
+}
+
 /// What a matching rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +80,12 @@ pub struct AlertSettings {
     pub slack_webhook: String,
     /// Comma-separated email recipients, empty to disable.
     pub mail_to: String,
+    /// Any `https://` endpoint, sent a JSON body, empty to disable.
+    pub webhook_url: String,
+    /// `PagerDuty` Events API v2 routing key, empty to disable.
+    pub pagerduty_key: String,
+    /// Per-workflow limits, one per line. See [`crate::thresholds`].
+    pub workflow_rules: String,
     /// Alert when failed / finished reaches this percentage (1..=100).
     pub failure_rate_percent: u8,
     /// Minimum finished runs in the evaluation window before checking failure rate.
@@ -50,6 +104,9 @@ impl Default for AlertSettings {
             enabled: false,
             slack_webhook: String::new(),
             mail_to: String::new(),
+            webhook_url: String::new(),
+            pagerduty_key: String::new(),
+            workflow_rules: String::new(),
             failure_rate_percent: 20,
             min_runs: 5,
             overdue_threshold: 1,
@@ -59,8 +116,30 @@ impl Default for AlertSettings {
     }
 }
 
+/// A named run filter, shared by everyone who opens the dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedView {
+    /// What it is called.
+    pub name: String,
+    /// The status tab.
+    pub status: String,
+    /// The workflow box.
+    pub workflow: String,
+    /// The start date box.
+    pub from: String,
+    /// The end date box.
+    pub through: String,
+    /// The search box.
+    pub search: String,
+}
+
 /// What the settings panel edits. Persisted by a [`crate::SettingsStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off switches of one form"
+)]
 #[serde(default)]
 pub struct Settings {
     /// Master switch. When off the dashboard answers 404; only the settings page stays reachable (to allowed IPs).
@@ -69,6 +148,16 @@ pub struct Settings {
     pub read_only: bool,
     /// Opt-in Prometheus scrape endpoint at `<prefix>/metrics` (still guarded by IP rules).
     pub prometheus: bool,
+    /// Show run inputs, context, outputs and step results to operators. Off unless turned on.
+    pub show_payloads: bool,
+    /// Extra key patterns to mask, on top of [`crate::payload::ALWAYS_MASKED`].
+    pub mask: Vec<String>,
+    /// URL template of the "Open trace" link on a run, empty for none. See [`crate::trace`].
+    pub trace_url: String,
+    /// Delete archived run summaries this many days after they finished. 0 keeps them forever.
+    pub history_retention_days: u32,
+    /// Saved run filters, edited from the Runs page.
+    pub views: Vec<SavedView>,
     /// Alert channels, thresholds and cooldown.
     pub alerts: AlertSettings,
     /// Evaluated top to bottom, first match wins. No match: allowed only if there are no `Allow` rules.
@@ -81,6 +170,11 @@ impl Default for Settings {
             enabled: true,
             read_only: true,
             prometheus: false,
+            show_payloads: false,
+            mask: Vec::new(),
+            trace_url: String::new(),
+            history_retention_days: 0,
+            views: Vec::new(),
             alerts: AlertSettings::default(),
             rules: vec![
                 Rule {

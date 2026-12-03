@@ -118,8 +118,10 @@ pub struct AuditEntry {
     pub run_id: String,
     /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
-    /// Who asked: the client IP.
+    /// Where the request came from.
     pub actor_ip: String,
+    /// Who asked, when an authorization gate names them.
+    pub actor: Option<String>,
     /// What the action changed, e.g. the failed step a retry cleared.
     pub detail: Option<String>,
 }
@@ -129,12 +131,42 @@ pub struct AuditEntry {
 pub struct AuditRow {
     /// `retry`, `cancel`, `resume` or `recover`.
     pub action: String,
-    /// Who asked: the client IP.
+    /// Where the request came from.
     pub actor_ip: Option<String>,
+    /// Who asked, when an authorization gate named them.
+    pub actor: Option<String>,
     /// What the action changed.
     pub detail: Option<String>,
     /// When (RFC 3339, UTC).
     pub created_at: String,
+}
+
+/// Runs one bulk action should change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkRequest {
+    /// `retry` or `cancel`.
+    pub action: String,
+    /// The runs, fixed when the operator confirmed.
+    pub ids: Vec<String>,
+    /// Where the request came from.
+    pub actor_ip: String,
+    /// Who asked, when an authorization gate names them.
+    pub actor: Option<String>,
+}
+
+/// How far a bulk action has come.
+#[derive(Debug, Clone, Serialize)]
+pub struct BulkProgress {
+    /// Such as `retry 250 runs`.
+    pub title: String,
+    /// 0 to 100.
+    pub percent: u8,
+    /// Batches in which a run could not be done.
+    pub failed_jobs: u64,
+    /// Nothing is left to do.
+    pub finished: bool,
+    /// It was stopped.
+    pub cancelled: bool,
 }
 
 /// Which runs to list.
@@ -159,6 +191,8 @@ pub struct HistoryQuery {
     pub through: Option<Date>,
     /// Matches run IDs, attribute names and attribute values; empty matches all.
     pub search: String,
+    /// Attributes that must each equal the given value.
+    pub attributes: Vec<(String, String)>,
     /// Runs to skip, for paging.
     pub offset: usize,
 }
@@ -273,9 +307,17 @@ pub trait Source: Send + Sync + 'static {
     /// Newest first. Sources with persistent history should override this to filter and page in storage.
     fn history(&self, query: HistoryQuery) -> BoxFuture<'_, SourceResult<Vec<HistoryRow>>> {
         Box::pin(async move {
+            // This fallback has no attributes to look at, so asking for one matches nothing.
+            if !query.attributes.is_empty() {
+                return Ok(Vec::new());
+            }
             let limit = query.runs.limit;
-            let filtered =
-                query.from.is_some() || query.through.is_some() || !query.search.is_empty();
+            // A wildcard can't be passed to `runs`, which matches names exactly.
+            let wildcard = query.runs.workflow.clone().filter(|w| w.contains('*'));
+            let filtered = query.from.is_some()
+                || query.through.is_some()
+                || !query.search.is_empty()
+                || wildcard.is_some();
             let runs = self
                 .runs(RunQuery {
                     limit: if filtered {
@@ -283,6 +325,7 @@ pub trait Source: Send + Sync + 'static {
                     } else {
                         query.offset.saturating_add(limit)
                     },
+                    workflow: query.runs.workflow.filter(|_| wildcard.is_none()),
                     ..query.runs
                 })
                 .await?;
@@ -300,6 +343,9 @@ pub trait Source: Send + Sync + 'static {
                             .through
                             .is_none_or(|through| date.is_some_and(|date| date <= through))
                         && run.id.contains(&query.search)
+                        && wildcard
+                            .as_deref()
+                            .is_none_or(|w| crate::query::workflow_matches(w, &run.workflow))
                 })
                 .skip(query.offset)
                 .take(limit)
@@ -403,6 +449,21 @@ pub trait Source: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// Hand a bulk action to background workers. `Ok(None)`: this source can't.
+    fn bulk_start(&self, _request: BulkRequest) -> BoxFuture<'_, SourceResult<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// `Ok(None)`: no bulk action has this ID.
+    fn bulk_progress(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<BulkProgress>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Stop a bulk action. `Ok(false)`: no bulk action has this ID.
+    fn bulk_cancel(&self, _id: &str) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Remember an operator action. Does nothing where there is nowhere to keep it.
     fn audit(&self, _entry: AuditEntry) -> BoxFuture<'_, SourceResult<()>> {
         Box::pin(async { Ok(()) })
@@ -410,6 +471,26 @@ pub trait Source: Send + Sync + 'static {
 
     /// Oldest first.
     fn audit_log(&self, _run_id: &str) -> BoxFuture<'_, SourceResult<Vec<AuditRow>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// How many history summaries a retention of `days` would delete. `Ok(None)`: not known.
+    fn expired_history(&self, _days: u32) -> BoxFuture<'_, SourceResult<Option<u64>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The code version that finished each of `ids`, for those where it was recorded.
+    fn versions(&self, _ids: Vec<String>) -> BoxFuture<'_, SourceResult<BTreeMap<String, String>>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+
+    /// A run's stored payloads, unmasked: the panel masks them. `None` when there is no such run.
+    fn payload(&self, _id: &str) -> BoxFuture<'_, SourceResult<Option<crate::payload::Payload>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// What is known about each queue the workflows or workers use.
+    fn queues(&self) -> BoxFuture<'_, SourceResult<Vec<crate::queues::QueueFacts>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 

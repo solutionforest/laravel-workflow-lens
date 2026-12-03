@@ -74,10 +74,15 @@
 //!
 //! With `default-features = false`, [`Panel`] is a framework-independent handler over any
 //! [`source::Source`]: pass a [`Req`], receive a [`Resp`].
+mod actions;
 pub mod alerts;
 #[cfg(feature = "laravel")]
 pub mod audit;
+#[cfg(feature = "laravel")]
+mod bulk;
+pub mod export;
 pub mod failures;
+pub mod flow;
 #[cfg(feature = "laravel")]
 pub mod history;
 #[cfg(feature = "laravel")]
@@ -85,21 +90,28 @@ pub mod laravel;
 pub mod metrics;
 pub mod panel;
 pub mod paused;
+pub mod payload;
 #[cfg(feature = "laravel")]
 pub mod provider;
+pub mod query;
+pub mod queues;
 pub mod rules;
 pub mod settings;
 pub mod source;
 #[cfg(all(test, any(feature = "sqlite", feature = "mysql", feature = "postgres")))]
 mod test_db;
+pub mod thresholds;
 pub mod timeline;
+pub mod trace;
+#[cfg(feature = "laravel")]
+pub mod workers;
 
 pub use panel::{Panel, Req, Resp};
-pub use rules::{Action, AlertSettings, Rule, Settings};
+pub use rules::{Action, Actor, AlertSettings, Role, Rule, SavedView, Settings};
 pub use settings::{FileSettings, MemorySettings, ReadOnlySettings, SettingsStore};
 pub use source::{MetricPoint, MetricSeries, RunQuery, RunRow, Source, StepRow};
 
 #[cfg(feature = "laravel")]
-pub use laravel::{Config, mount, mount_with_store};
+pub use laravel::{Config, GateFuture, authorize, ignore_ip_rules, mount, mount_with_store};
 #[cfg(feature = "laravel")]
 pub use provider::WorkflowLens;

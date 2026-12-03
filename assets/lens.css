@@ -176,3 +176,63 @@ td form.resume { padding: 0; margin: -6px 0; flex-wrap: nowrap }
 @media (max-width: 700px) { .alert-grid { grid-template-columns: 1fr } }
 
 .tag.lost { background: var(--accent); border-color: var(--accent); color: #fff }
+
+/* A viewer can't open Settings or act, so don't point there. */
+.viewer a[href$="/settings"], .viewer .ro-note { display: none }
+
+/* Queue health. */
+.q-healthy .dot { background: #10b981 } .q-backlog .dot { background: #f59e0b } .q-no_worker .dot { background: var(--accent) }
+
+/* Payloads. */
+.payload { margin-bottom: 8px }
+.payload summary { cursor: pointer; padding: 12px 20px; font-weight: 500 }
+.payload pre { margin: 0 20px 16px; max-height: 360px }
+
+/* Saved views. */
+.views { margin-bottom: 18px; align-items: center }
+.view { display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--card) }
+.view a { padding: 6px 12px } .view button { border: 0; border-left: 1px solid var(--line); padding: 6px 10px }
+.save-view { margin-left: auto }
+
+/* Flow chart. */
+.flow { overflow: auto; padding: 12px; text-align: center }
+.flow svg { display: inline-block; vertical-align: top }
+.flow .edge { stroke: #a3a3a3; stroke-width: 1.2 } .flow .edge.dashed { stroke-dasharray: 4 4 }
+.flow marker path { fill: #a3a3a3 }
+.flow rect { fill: var(--card); stroke: #a3a3a3; stroke-width: 1.2 }
+.flow text { text-anchor: middle; fill: currentColor }
+.flow .name { font-size: 13px; font-weight: 500 } .flow .meta { font: 10.5px var(--mono); fill: #737373 }
+.flow .s-completed rect { stroke: #10b981 } .flow .s-failed rect { stroke: var(--accent); stroke-width: 2 }
+.flow .k-wait rect, .flow .k-inbox rect { fill: #f5f3ff } .flow .k-sleep rect { fill: #fffbeb }
+.flow .active rect { stroke: #f59e0b; stroke-width: 3 }
+.flow .s-expected rect { stroke: #d4d4d4; stroke-dasharray: 4 4; fill: transparent } .flow .s-expected text { fill: #a3a3a3 }
+.flow .s-cancelled rect { stroke: #737373 }
+
+/* Display preferences in the footer, and the keyboard's selected row. */
+.prefs { display: inline-flex; gap: 8px; align-items: center }
+.prefs button { height: 26px; padding: 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--faint) }
+.keys { margin-right: 8px }
+tbody tr.selected { background: var(--soft); box-shadow: inset 3px 0 0 var(--accent) }
+@media (max-width: 700px) { footer { flex-wrap: wrap; gap: 12px } .keys { display: none } }
+
+/* Dark theme: set on <html> by lens.js. */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #141413; --card: #1b1b19; --soft: #232321;
+  --line: #302f2c; --line-strong: #45443f;
+  --text: #ecebe6; --muted: #aeada6; --faint: #85847d;
+  --err: #ff7a5c; --warn: #f59e0b;
+}
+[data-theme=dark] header { background: rgba(20, 20, 19, .92) }
+[data-theme=dark] button.primary, [data-theme=dark] .btn.primary { background: var(--text); color: var(--bg) }
+[data-theme=dark] button.primary:hover { background: #fff }
+[data-theme=dark] .notice.err { color: var(--err) }
+[data-theme=dark] .flow .k-wait rect, [data-theme=dark] .flow .k-inbox rect { fill: #231d36 }
+[data-theme=dark] .flow .k-sleep rect { fill: #2e2712 }
+[data-theme=dark] .flow .s-expected rect { fill: transparent; stroke: var(--line-strong) }
+[data-theme=dark] .flow .meta { fill: var(--muted) }
+[data-theme=dark] .flow .s-expected text { fill: var(--faint) }
+[data-theme=dark] .chart-svg text { fill: var(--muted) }
+[data-theme=dark] .chart-svg [stroke="#21201c"] { stroke: var(--text) }
+[data-theme=dark] .chart-svg rect[fill="#21201c"] { fill: var(--text) }
+[data-theme=dark] .chart-svg [stroke="#e9e8e6"] { stroke: var(--line) }

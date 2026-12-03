@@ -23,10 +23,15 @@ use std::path::PathBuf;
 
 use laravel::config::workflow::StoreConfig;
 use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
+use laravel::foundation::{Host, ServiceProvider};
+use laravel::http::Request;
+use laravel::time::ToSpan;
+use std::sync::Arc;
 
-use crate::laravel::{Config, mount};
-use crate::{alerts, audit, history};
+use crate::laravel::{
+    Config, Gate, GateFuture, ignore_ip_rules, mount, set_gate, use_settings_path, use_tables,
+};
+use crate::{alerts, audit, history, workers};
 
 /// The Workflow Lens service provider. Every option has a default, so `WorkflowLens::new()` is a
 /// complete install.
@@ -36,6 +41,18 @@ pub struct WorkflowLens {
     settings_path: PathBuf,
     schedule_recover: bool,
     schedule_alerts: bool,
+    gate: Option<GateHandle>,
+    ignore_ip_rules: bool,
+    version: Option<String>,
+}
+
+#[derive(Clone)]
+struct GateHandle(Gate);
+
+impl std::fmt::Debug for GateHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gate")
+    }
 }
 
 impl Default for WorkflowLens {
@@ -46,6 +63,9 @@ impl Default for WorkflowLens {
             settings_path: config.settings_path,
             schedule_recover: true,
             schedule_alerts: true,
+            gate: None,
+            ignore_ip_rules: false,
+            version: None,
         }
     }
 }
@@ -87,6 +107,46 @@ impl WorkflowLens {
         self
     }
 
+    /// Decide who may open the dashboard with your app's own users, like Horizon's
+    /// `viewHorizon` gate. Return an [`Actor::operator`](crate::Actor::operator), an
+    /// [`Actor::viewer`](crate::Actor::viewer), or `None` to refuse with 403. The routes then run
+    /// in the `web` group, so the session works.
+    ///
+    /// ```no_run
+    /// # use laravel_workflow_lens::{Actor, WorkflowLens};
+    /// let lens = WorkflowLens::new().authorize(|request| {
+    ///     Box::pin(async move {
+    ///         // Use your own user and policy here, for example `request.user::<User>()`.
+    ///         let admin = request.header("x-admin-email");
+    ///         Ok(admin.map(Actor::operator))
+    ///     })
+    /// });
+    /// ```
+    #[must_use]
+    pub fn authorize<F>(mut self, gate: F) -> Self
+    where
+        F: for<'a> Fn(&'a Request) -> GateFuture<'a> + Send + Sync + 'static,
+    {
+        self.gate = Some(GateHandle(Arc::new(gate)));
+        self
+    }
+
+    /// Let the gate alone decide who gets in, instead of the gate and the IP rules. Does nothing
+    /// unless [`authorize`](Self::authorize) is also set.
+    #[must_use]
+    pub fn without_ip_rules(mut self) -> Self {
+        self.ignore_ip_rules = true;
+        self
+    }
+
+    /// Name the code you deploy, such as a git commit. Failures then show which versions they
+    /// happened on. Without this, the `APP_VERSION` environment variable is used when set.
+    #[must_use]
+    pub fn version(mut self, name: impl Into<String>) -> Self {
+        self.version = Some(name.into());
+        self
+    }
+
     /// The mount config: the path and settings file from this provider, and the table names from
     /// the app's workflow store, so a renamed table needs no extra setting.
     fn config(&self, app: &Registrar) -> Config {
@@ -108,11 +168,26 @@ impl WorkflowLens {
 impl ServiceProvider for WorkflowLens {
     fn register(&self, app: &mut Registrar) {
         let config = self.config(app);
+        use_tables(&config);
+        use_settings_path(&config.settings_path);
 
         app.migrations()
             .add(laravel::db::migrations!("database/migrations"));
 
+        if let Some(version) = self
+            .version
+            .clone()
+            .or_else(|| std::env::var("APP_VERSION").ok())
+        {
+            history::version(version);
+        }
         history::listen(app.events());
+
+        // Ticks run inside each `queue:work`, so a worker that stops stops reporting.
+        app.ticks()
+            .every(15.seconds(), workers::beat)
+            .immediately()
+            .when(Host::is_worker);
 
         if self.schedule_recover {
             app.schedule()
@@ -120,12 +195,23 @@ impl ServiceProvider for WorkflowLens {
                 .every_minute()
                 .on_success(audit::record_recover);
         }
+        // Does nothing until a retention is set in Settings.
+        app.schedule().call(history::prune_expired).daily();
         if self.schedule_alerts {
             app.schedule().call(alerts::tick).every_five_minutes();
         }
 
-        // `routes`, not `web`: the dashboard guards its own writes (IP rules, read-only mode and
-        // an `HX-Request` header), so it needs no session or CSRF middleware.
-        app.routing().routes(move |route| mount(route, config));
+        if let Some(gate) = &self.gate {
+            set_gate(Arc::clone(&gate.0));
+            if self.ignore_ip_rules {
+                ignore_ip_rules();
+            }
+            // `web`: the gate needs the session. The page sends the CSRF token with each write.
+            app.routing().web(move |route| mount(route, config));
+        } else {
+            // `routes`, not `web`: the dashboard guards its own writes (IP rules, read-only mode
+            // and an `HX-Request` header), so it needs no session or CSRF middleware.
+            app.routing().routes(move |route| mount(route, config));
+        }
     }
 }
