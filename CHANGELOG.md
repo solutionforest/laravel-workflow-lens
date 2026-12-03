@@ -6,6 +6,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-03
+
 ### Changed
 - Alert delivery now goes through **Laravel Notifications** instead of direct HTTP/mail calls: email and Slack use the framework's built-in `Mail` and `Slack` channels, and the generic webhook and PagerDuty are package channels. The Settings fields, channel list, error reporting (`<key>: <channel> <status>`) and cooldown behavior are unchanged, so this is not a breaking change. Slack can now also route to a channel with a bot token, not just an incoming webhook.
 
@@ -93,7 +95,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.2...v0.2.3
