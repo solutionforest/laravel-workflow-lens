@@ -661,6 +661,12 @@ providers.<span class="fn">add</span>(<span class="ty">WorkflowLens</span>::<spa
           Events API v2. Cooldowns live in <code>workflow_lens_alerts</code>. Webhook URLs and keys
           stay in the settings file — protect it. PagerDuty incidents are not auto-resolved.
         </p>
+        <p>
+          Delivery goes through Laravel Notifications: email and Slack use the framework's built-in
+          channels, and the generic webhook and PagerDuty are package channels. Because Slack is a
+          notification route, an app that already has a Slack app can post to a channel with a bot
+          token instead of an incoming webhook — the Settings field stays optional.
+        </p>
         <figure class="shot">
           <img src="./screenshots/32-alert-rules.png" alt="Settings showing per-workflow alert rules and channels" width="1096" loading="lazy">
           <figcaption>Alert rules — global thresholds plus per-workflow lines and extra channels.</figcaption>
