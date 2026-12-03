@@ -6,6 +6,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Fixed
 - A custom `settings_path` set through the provider is now honored by scheduled tasks (alerts) in processes that mount no routes.
 
@@ -22,9 +24,11 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 - Payload view on the run page: input, logged context, output and step results, masked and operator-only. Off until you turn on **Show payloads** in Settings. Hidden context is never read. `Settings` gains `show_payloads` and `mask` (breaking for struct literals without `..Default::default()`).
 - **Queues** page: ready, delayed, running and failed job counts per queue, live workers (reported from a framework tick inside `queue:work`), and a "no worker" or "backlog" diagnosis, also shown in the overdue banner. Run `migrate` for the workers table; with manual wiring, register `workers::beat`.
 - Authorization gate (`WorkflowLens::authorize`, or `authorize` with a manual mount) with viewer and operator roles, `without_ip_rules`, and the operator's name in the audit log. Run `migrate` for the new column.
+- `AGENTS.md` and `SKILLS.md` for AI coding agents; documentation site covers the new enterprise screens.
 
 ### Changed
 - **Breaking** for custom `Source` implementations and direct `Panel` callers: `Req` has a new `actor` field, and `AuditEntry` / `AuditRow` have a new `actor` field.
+- README trimmed; detailed feature docs live on the GitHub Pages site.
 
 ## [0.2.4] - 2026-12-02
 
@@ -86,7 +90,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.1...v0.2.2
