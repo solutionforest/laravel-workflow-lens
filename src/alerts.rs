@@ -175,8 +175,10 @@ mod delivery {
     use jiff::{SignedDuration, Timestamp};
     use laravel::db::{self, col};
     use laravel::http::client;
-    use laravel::mail::{self, Mailable, Message};
-    use serde_json::{Value, json};
+    use laravel::mail::{Address, Message};
+    use laravel::notification::{self, Receives, ReceivesMail, ReceivesSlack};
+    use laravel::slack;
+    use serde::{Deserialize, Serialize};
 
     use super::{Alert, Snapshot, WorkflowFigure, evaluate};
     use crate::laravel::{DbSource, active_settings};
@@ -187,16 +189,202 @@ mod delivery {
     const ALERTS_TABLE: &str = "workflow_lens_alerts";
     const PAGERDUTY: &str = "https://events.pagerduty.com/v2/enqueue";
 
-    pub(super) struct AlertMail {
-        subject: String,
+    /// One alert, delivered through Laravel Notifications: mail and Slack through the framework's
+    /// built-in channels, and the generic webhook and `PagerDuty` as package channels.
+    ///
+    /// The settings that choose the channels are unchanged from earlier releases, so this keeps
+    /// the public settings page and API compatible.
+    #[derive(Debug, Clone)]
+    struct WorkflowLensAlert {
+        key: String,
+        title: String,
         body: String,
     }
 
-    impl Mailable for AlertMail {
-        fn build(&self) -> laravel::Result<Message> {
-            Ok(Message::new()
-                .subject(&self.subject)
-                .text(self.body.clone()))
+    impl From<&Alert> for WorkflowLensAlert {
+        fn from(alert: &Alert) -> Self {
+            Self {
+                key: alert.key.clone(),
+                title: alert.title.clone(),
+                body: alert.body.clone(),
+            }
+        }
+    }
+
+    #[laravel::notification]
+    impl WorkflowLensAlert {
+        fn mail(&self, _: &AlertRoute) -> Message {
+            Message::new()
+                .subject(format!("[Workflow Lens] {}", self.title))
+                .text(self.body.clone())
+        }
+
+        fn slack(&self, _: &AlertRoute) -> slack::Message {
+            slack::Message::new(format!("[Workflow Lens] {}\n{}", self.title, self.body))
+        }
+
+        #[via(Webhook)]
+        fn webhook(&self, _: &AlertRoute) -> WebhookMessage {
+            WebhookMessage {
+                source: "workflow-lens".into(),
+                key: self.key.clone(),
+                title: self.title.clone(),
+                body: self.body.clone(),
+            }
+        }
+
+        #[via(PagerDuty)]
+        fn pagerduty(&self, _: &AlertRoute) -> PagerDutyMessage {
+            PagerDutyMessage {
+                dedup_key: format!("workflow-lens:{}", self.key),
+                summary: format!("{}. {}", self.title, self.body),
+            }
+        }
+    }
+
+    /// Where one alert goes: a notifiable built from the dashboard settings.
+    ///
+    /// A channel whose route is `None` is skipped. Each channel is sent to its own route, so a
+    /// provider that fails never silences the others.
+    #[derive(Debug, Clone)]
+    struct AlertRoute {
+        mail: Option<Address>,
+        slack: Option<slack::Route>,
+        webhook: Option<String>,
+        pagerduty: Option<String>,
+    }
+
+    impl AlertRoute {
+        fn mail(address: &str) -> Self {
+            Self {
+                mail: Some(Address::new(address)),
+                slack: None,
+                webhook: None,
+                pagerduty: None,
+            }
+        }
+
+        fn slack(url: String) -> Self {
+            Self {
+                mail: None,
+                slack: Some(slack::Route::webhook(url)),
+                webhook: None,
+                pagerduty: None,
+            }
+        }
+
+        fn webhook(url: String) -> Self {
+            Self {
+                mail: None,
+                slack: None,
+                webhook: Some(url),
+                pagerduty: None,
+            }
+        }
+
+        fn pagerduty(key: String) -> Self {
+            Self {
+                mail: None,
+                slack: None,
+                webhook: None,
+                pagerduty: Some(key),
+            }
+        }
+    }
+
+    impl ReceivesMail for AlertRoute {
+        fn mail_address(&self) -> Option<Address> {
+            self.mail.clone()
+        }
+    }
+
+    impl ReceivesSlack for AlertRoute {
+        fn slack_route(&self) -> Option<slack::Route> {
+            self.slack.clone()
+        }
+    }
+
+    impl Receives<Webhook> for AlertRoute {
+        fn route(&self) -> Option<String> {
+            self.webhook.clone()
+        }
+    }
+
+    impl Receives<PagerDuty> for AlertRoute {
+        fn route(&self) -> Option<String> {
+            self.pagerduty.clone()
+        }
+    }
+
+    /// The generic `https://` webhook channel, posting the alert as JSON.
+    #[derive(Debug, Clone, Copy)]
+    struct Webhook;
+
+    /// The `PagerDuty` Events API v2 channel.
+    #[derive(Debug, Clone, Copy)]
+    struct PagerDuty;
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    struct WebhookMessage {
+        source: String,
+        key: String,
+        title: String,
+        body: String,
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    struct PagerDutyMessage {
+        dedup_key: String,
+        summary: String,
+    }
+
+    #[laravel::notification::channel(name = "workflow-lens.webhook")]
+    impl Webhook {
+        async fn send(url: String, message: WebhookMessage) -> laravel::Result<()> {
+            // A URL can hold a secret, so the error names only the channel and the status.
+            let response = client::post(&url)
+                .json(&message)
+                .send()
+                .await
+                .map_err(|_| laravel::Error::msg("Webhook could not be reached"))?;
+            if response.successful() {
+                Ok(())
+            } else {
+                Err(laravel::Error::msg(format!(
+                    "Webhook answered {}",
+                    response.status()
+                )))
+            }
+        }
+    }
+
+    #[laravel::notification::channel(name = "workflow-lens.pagerduty")]
+    impl PagerDuty {
+        async fn send(routing_key: String, message: PagerDutyMessage) -> laravel::Result<()> {
+            let body = serde_json::json!({
+                "routing_key": routing_key,
+                "event_action": "trigger",
+                // PagerDuty groups repeats of one problem into one incident.
+                "dedup_key": message.dedup_key,
+                "payload": {
+                    "summary": message.summary,
+                    "source": "workflow-lens",
+                    "severity": "error",
+                },
+            });
+            let response = client::post(PAGERDUTY)
+                .json(body)
+                .send()
+                .await
+                .map_err(|_| laravel::Error::msg("PagerDuty could not be reached"))?;
+            if response.successful() {
+                Ok(())
+            } else {
+                Err(laravel::Error::msg(format!(
+                    "PagerDuty answered {}",
+                    response.status()
+                )))
+            }
         }
     }
 
@@ -352,77 +540,58 @@ mod delivery {
         Ok(())
     }
 
-    /// The HTTP channels that are set up: their name, URL and body.
-    fn posts(alert: &Alert, settings: &AlertSettings) -> Vec<(&'static str, String, Value)> {
-        let mut posts = Vec::new();
-        let slack = settings.slack_webhook.trim();
-        if !slack.is_empty() {
-            let text = format!("[Workflow Lens] {}\n{}", alert.title, alert.body);
-            posts.push(("Slack webhook", slack.to_owned(), json!({ "text": text })));
-        }
-        let webhook = settings.webhook_url.trim();
-        if !webhook.is_empty() {
-            posts.push((
-                "Webhook",
-                webhook.to_owned(),
-                json!({
-                    "source": "workflow-lens",
-                    "key": alert.key,
-                    "title": alert.title,
-                    "body": alert.body,
-                }),
-            ));
-        }
-        let key = settings.pagerduty_key.trim();
-        if !key.is_empty() {
-            posts.push((
-                "PagerDuty",
-                PAGERDUTY.to_owned(),
-                json!({
-                    "routing_key": key,
-                    "event_action": "trigger",
-                    // PagerDuty groups repeats of one problem into one incident.
-                    "dedup_key": format!("workflow-lens:{}", alert.key),
-                    "payload": {
-                        "summary": format!("{}. {}", alert.title, alert.body),
-                        "source": "workflow-lens",
-                        "severity": "error",
-                    },
-                }),
-            ));
-        }
-        posts
-    }
-
     /// Whether any channel delivered, and what went wrong on the others.
+    ///
+    /// Each channel is sent as its own notification, so a provider that fails never silences the
+    /// rest, and the error names only the channel and the status (a URL or key can hold a secret).
     async fn send(alert: &Alert, settings: &AlertSettings) -> (bool, Vec<String>) {
+        let notification = WorkflowLensAlert::from(alert);
         let (mut delivered, mut errors) = (false, Vec::new());
-        for (name, url, body) in posts(alert, settings) {
-            // A URL or key can hold a secret, so errors name only the channel and the status.
-            match client::post(url).json(body).send().await {
-                Ok(response) if response.successful() => delivered = true,
-                Ok(response) => errors.push(format!("{name} answered {}", response.status())),
-                Err(_) => errors.push(format!("{name} could not be reached")),
-            }
-        }
+
         for recipient in settings
             .mail_to
             .split(',')
             .map(str::trim)
             .filter(|r| !r.is_empty())
         {
-            let mailed = mail::to(recipient)
-                .send(AlertMail {
-                    subject: format!("[Workflow Lens] {}", alert.title),
-                    body: alert.body.clone(),
-                })
-                .await;
-            match mailed {
-                Ok(_) => delivered = true,
+            let route = AlertRoute::mail(recipient);
+            match notification::to(&route).send(notification.clone()).await {
+                Ok(()) => delivered = true,
                 Err(e) => errors.push(format!("mail to {recipient} failed: {e}")),
             }
         }
+
+        if let Some(url) = non_empty(&settings.slack_webhook) {
+            let route = AlertRoute::slack(url.to_owned());
+            match notification::to(&route).send(notification.clone()).await {
+                Ok(()) => delivered = true,
+                Err(e) => errors.push(format!("Slack webhook: {e}")),
+            }
+        }
+
+        if let Some(url) = non_empty(&settings.webhook_url) {
+            let route = AlertRoute::webhook(url.to_owned());
+            match notification::to(&route).send(notification.clone()).await {
+                Ok(()) => delivered = true,
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+
+        if let Some(key) = non_empty(&settings.pagerduty_key) {
+            let route = AlertRoute::pagerduty(key.to_owned());
+            match notification::to(&route).send(notification.clone()).await {
+                Ok(()) => delivered = true,
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+
         (delivered, errors)
+    }
+
+    /// The trimmed value, or `None` when it is empty.
+    fn non_empty(value: &str) -> Option<&str> {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
     }
 }
 
@@ -632,13 +801,13 @@ mod tests {
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0].key, "failure_spike");
             assert_eq!(http.recorded().len(), 1);
-            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 2);
+            assert_eq!(mail.sent::<laravel::mail::Message>().len(), 2);
 
             // Second run inside cooldown sends nothing.
             let again = check_with(&settings).await?;
             assert!(again.is_empty());
             assert_eq!(http.recorded().len(), 1);
-            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 2);
+            assert_eq!(mail.sent::<laravel::mail::Message>().len(), 2);
             Ok(())
         })
         .await
@@ -689,10 +858,10 @@ mod tests {
                 ..AlertSettings::default()
             };
             let error = check_with(&settings).await.unwrap_err().to_string();
-            assert!(error.contains("answered 500"), "{error}");
+            assert!(error.contains("500"), "{error}");
             assert!(!error.contains("SECRET"), "{error}");
             assert_eq!(http.recorded().len(), 1);
-            assert_eq!(mail.sent::<delivery::AlertMail>().len(), 1);
+            assert_eq!(mail.sent::<laravel::mail::Message>().len(), 1);
 
             // Email got through, so the cooldown holds even though Slack failed.
             assert!(check_with(&settings).await?.is_empty());

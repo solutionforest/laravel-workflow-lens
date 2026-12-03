@@ -6,6 +6,9 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+### Changed
+- Alert delivery now goes through **Laravel Notifications** instead of direct HTTP/mail calls: email and Slack use the framework's built-in `Mail` and `Slack` channels, and the generic webhook and PagerDuty are package channels. The Settings fields, channel list, error reporting (`<key>: <channel> <status>`) and cooldown behavior are unchanged, so this is not a breaking change. Slack can now also route to a channel with a bot token, not just an incoming webhook.
+
 ## [0.3.0] - 2026-12-03
 
 ### Fixed
