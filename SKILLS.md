@@ -4,6 +4,20 @@ Project skills for AI agents. Read `AGENTS.md` first, then pick a skill below.
 
 ---
 
+## skill: upgrade-laravel-rust
+
+Use `.agents/skills/upgrading-laravel-rust/SKILL.md` (from the `laravel/rust` repo):
+
+1. Record the resolved version with `cargo pkgid laravel-rust`.
+2. Bump the `laravel-rust` requirement in `Cargo.toml` (and both `examples/*` manifests), then
+   `cargo update -p laravel-rust`.
+3. Read the newly installed crate's `docs/upgrade.md` and apply every section newer than the
+   starting version, oldest first.
+4. Verify: `cargo fmt`, pedantic clippy, rustdoc, tests (sqlite + no-default-features), and the
+   example checks. Update the compatibility table and CHANGELOG.
+
+---
+
 ## skill: quality-gate
 
 Run the full local gate before any PR:

@@ -94,6 +94,12 @@ Example app: `examples/app` — use for manual Chromium checks and screenshot sc
 - Child-workflow trees until Laravel Rust ships them.
 - Replacing Slack incoming webhooks with framework Notifications without an explicit breaking-change decision (bot tokens ≠ incoming webhooks).
 
+## Skills
+
+- `upgrading-laravel-rust` (`.agents/skills/upgrading-laravel-rust/SKILL.md`) — upgrade the
+  `laravel-rust` dependency, read the new release's bundled `docs/upgrade.md`, apply the breaking
+  changes, and verify clippy and tests. Project-local skills are indexed in `SKILLS.md`.
+
 ## Communication
 
 - Prefer small reviewable PRs and ask in the issue when product decisions are ambiguous.
