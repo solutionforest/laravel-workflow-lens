@@ -6,6 +6,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
 ### Added
 - Vendored the `upgrading-laravel-rust` skill (`.agents/skills/upgrading-laravel-rust/SKILL.md`) and listed it in `AGENTS.md` / `SKILLS.md`, so agents can run future Laravel Rust upgrades from the release's bundled upgrade guide.
 
@@ -101,7 +103,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.3...v0.2.4
