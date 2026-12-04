@@ -389,7 +389,7 @@ pub(crate) fn row(
     }
 }
 
-/// Stands in for the framework's private advance job (`laravel-rust` 0.1.4): the same name and
+/// Stands in for the framework's private advance job (`laravel-rust` 0.2.0): the same name and
 /// data, so a worker runs the framework's own handler for it. Not registered with `#[job]`, so
 /// it never claims the name; `handle` only runs if the framework stops registering that name.
 #[derive(serde::Serialize, serde::Deserialize, laravel::queue::Queueable)]

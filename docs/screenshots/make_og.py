@@ -214,7 +214,7 @@ h1 em {{
       </div>
       <div class="top-tags">
         <span class="tag accent">Horizon-style UI</span>
-        <span class="tag">v0.2.4 · Laravel Rust 0.1.4</span>
+        <span class="tag">v0.2.4 · Laravel Rust 0.2.0</span>
       </div>
     </div>
     <div class="main">

@@ -33,6 +33,8 @@ use crate::laravel::{
 };
 use crate::{alerts, audit, history, workers};
 
+laravel::db::migrations!(fn workflow_lens_migrations = "database/migrations");
+
 /// The Workflow Lens service provider. Every option has a default, so `WorkflowLens::new()` is a
 /// complete install.
 #[derive(Debug, Clone)]
@@ -171,8 +173,7 @@ impl ServiceProvider for WorkflowLens {
         use_tables(&config);
         use_settings_path(&config.settings_path);
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(workflow_lens_migrations());
 
         if let Some(version) = self
             .version
