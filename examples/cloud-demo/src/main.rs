@@ -23,6 +23,8 @@ use laravel::workflow::{self, RunId};
 use laravel_workflow_lens::{AlertSettings, ReadOnlySettings, Settings};
 use serde_json::{Value, json};
 
+laravel::db::migrations!(fn app_migrations = "database/migrations");
+
 static STARTED_AT: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Immutable Workflow Lens settings for a public Laravel Cloud sandbox:
@@ -99,7 +101,7 @@ async fn api_stats() -> laravel::Result<Response> {
 
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let runtime = format!(
-        "laravel-rust 0.1.4 · laravel-workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
+        "laravel-rust 0.2.0 · laravel-workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
         std::env::consts::OS,
@@ -382,7 +384,7 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
                 .every_five_minutes();
             schedule.command("workflow:prune").hourly();
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(app_migrations())
         .with_middleware(|middleware, _| {
             // Trust Laravel Cloud / container internal proxy ranges so rate limiting sees real visitor IPs.
             middleware.trust_proxies([

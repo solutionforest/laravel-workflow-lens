@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workflow Lens — Durable Workflow Dashboard for Laravel Rust</title>
-  <meta name="description" content="A Horizon-style observability and recovery dashboard for Laravel Rust (laravel-rust 0.1.4) durable workflows. Zero frontend build, Gantt timelines, queues, masked payloads, authorization gates, alerts, export, and Prometheus.">
+  <meta name="description" content="A Horizon-style observability and recovery dashboard for Laravel Rust (laravel-rust 0.2.0) durable workflows. Zero frontend build, Gantt timelines, queues, masked payloads, authorization gates, alerts, export, and Prometheus.">
   <meta name="keywords" content="Laravel Rust, durable workflows, Workflow Lens, Rust dashboard, Laravel Horizon, workflow observability, Prometheus, SQLite, PostgreSQL, MySQL, MariaDB">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://solutionforest.github.io/laravel-workflow-lens/">
@@ -24,7 +24,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Workflow Lens — Durable Workflow Dashboard for Laravel Rust">
-  <meta name="twitter:description" content="Horizon-style observability and recovery dashboard for laravel-rust 0.1.4 durable workflows.">
+  <meta name="twitter:description" content="Horizon-style observability and recovery dashboard for laravel-rust 0.2.0 durable workflows.">
   <meta name="twitter:image" content="https://solutionforest.github.io/laravel-workflow-lens/og-image.png">
   <meta name="twitter:image:alt" content="Workflow Lens dashboard for Laravel Rust durable workflows">
 
@@ -147,7 +147,7 @@
         <h1 id="introduction">Workflow Lens</h1>
         <p class="lead">
           A Horizon-style observability, timeline, and failure-recovery dashboard crate for
-          <strong>Laravel Rust</strong> (<code>laravel-rust</code> 0.1.4) durable workflows.
+          <strong>Laravel Rust</strong> (<code>laravel-rust</code> 0.2.0) durable workflows.
           Register one service provider and inspect every run at <code>/workflows</code>
           with zero frontend build step.
         </p>
@@ -236,7 +236,7 @@
 
         <h2 id="installation">Installation</h2>
         <p>
-          Workflow Lens targets <code>laravel-rust</code> 0.1.4 using the <strong>database</strong>
+          Workflow Lens targets <code>laravel-rust</code> 0.2.0 using the <strong>database</strong>
           workflow store on your application's default database connection, alongside a running
           <code>queue:work</code> process.
         </p>
@@ -249,7 +249,7 @@
           <div class="code-bar"><span>Cargo.toml</span><button class="copy-btn" type="button">Copy</button></div>
           <pre><code><span class="cm"># Pick one feature matching your database: "sqlite", "postgres", or "mysql" (also for MariaDB).</span>
 [<span class="ty">dependencies</span>]
-laravel = { package = <span class="str">"laravel-rust"</span>, version = <span class="str">"0.1.4"</span>, features = [<span class="str">"database-postgres"</span>] }
+laravel = { package = <span class="str">"laravel-rust"</span>, version = <span class="str">"0.2.0"</span>, features = [<span class="str">"database-postgres"</span>] }
 laravel-workflow-lens = { version = <span class="str">"0.3"</span>, features = [<span class="str">"postgres"</span>] }</code></pre>
         </div>
 
@@ -771,7 +771,7 @@ LENS_TEST_DATABASE_URL=mariadb://lens:lens@127.0.0.1:3306/lens \
 
         <footer class="doc-footer">
           <span>Workflow Lens v0.3.1 · Solution Forest Limited</span>
-          <span>Built for Laravel Rust 0.1.4 · <a href="https://github.com/solutionforest/laravel-workflow-lens">GitHub Repository</a></span>
+          <span>Built for Laravel Rust 0.2.0 · <a href="https://github.com/solutionforest/laravel-workflow-lens">GitHub Repository</a></span>
         </footer>
       </article>
     </main>

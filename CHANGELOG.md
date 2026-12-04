@@ -6,6 +6,9 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+### Changed
+- Support **Laravel Rust 0.2.x**: bumped `laravel-rust` to `0.2.0` and moved bundled and example migrations to the framework's module-level `laravel::db::migrations!` API. The compatibility table, Pages site, and examples now reference `laravel-rust` 0.2.0.
+
 ## [0.3.1] - 2026-12-03
 
 ### Changed

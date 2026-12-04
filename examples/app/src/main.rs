@@ -8,6 +8,8 @@ use laravel::time::ToSpan;
 use laravel::workflow::{Run, workflow};
 use laravel_workflow_lens::WorkflowLens;
 
+laravel::db::migrations!(fn app_migrations = "database/migrations");
+
 #[derive(Queueable)]
 struct FulfilOrder {
     order_id: i64,
@@ -178,7 +180,7 @@ fn main() -> ExitCode {
         .with_providers(|providers| {
             providers.add(WorkflowLens::new());
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(app_migrations())
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get("/start", start);
