@@ -6,7 +6,7 @@ use std::sync::RwLock;
 
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use laravel::config::{self, workflow::StoreConfig};
-use laravel::db::{self, AnyConnection, Builder, col, exists, expr};
+use laravel::db::{self, Builder, Connection, col, exists, expr};
 use laravel::event::{Dispatcher, Event};
 use laravel::workflow::events::{RunCancelled, RunCompleted, RunFailed};
 use laravel::workflow::{self, RunId};
@@ -44,7 +44,7 @@ fn current_version() -> Option<String> {
 /// # Errors
 ///
 /// Fails if the schema can't be read or changed.
-pub async fn add_version_column(connection: &AnyConnection) -> laravel::Result<()> {
+pub async fn add_version_column(connection: &Connection) -> laravel::Result<()> {
     if connection.schema().has_table(TABLE).await?
         && !connection.schema().has_column(TABLE, "version").await?
     {
@@ -132,7 +132,7 @@ pub(crate) async fn versions(ids: &[String]) -> laravel::Result<BTreeMap<String,
 /// # Errors
 ///
 /// Fails if the table can't be created or the backfill can't read a run.
-pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(connection: &Connection) -> laravel::Result<()> {
     // Connection migrations can be retried if the backfill was interrupted.
     if !connection.schema().has_table(TABLE).await? {
         connection
@@ -198,7 +198,7 @@ async fn record(id: RunId) -> laravel::Result<()> {
 }
 
 async fn capture(
-    connection: &AnyConnection,
+    connection: &Connection,
     id: RunId,
     version: Option<String>,
 ) -> laravel::Result<()> {

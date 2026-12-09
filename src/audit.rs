@@ -2,7 +2,7 @@
 //! the `workflow:recover` heartbeat. Without the table the dashboard works and records nothing.
 
 use jiff::Timestamp;
-use laravel::db::{self, AnyConnection, col};
+use laravel::db::{self, Connection, col};
 use laravel::event::Event;
 use laravel::schedule::TaskResult;
 
@@ -25,7 +25,7 @@ type LogRow = (
 /// # Errors
 ///
 /// Fails if the schema can't be read or the table can't be created.
-pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(connection: &Connection) -> laravel::Result<()> {
     if !connection.schema().has_table(TABLE).await? {
         connection
             .schema()

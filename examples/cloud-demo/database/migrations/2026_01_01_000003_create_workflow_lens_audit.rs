@@ -1,5 +1,5 @@
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 
-pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(connection: &Connection) -> laravel::Result<()> {
     laravel_workflow_lens::audit::migrate(connection).await
 }

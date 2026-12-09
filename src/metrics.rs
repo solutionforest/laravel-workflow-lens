@@ -517,7 +517,7 @@ mod store {
     use std::collections::BTreeSet;
 
     use jiff::{SignedDuration, Timestamp};
-    use laravel::db::{self, AnyConnection, col, exists};
+    use laravel::db::{self, Connection, col, exists};
 
     use super::{ALL_WORKFLOWS, aggregate_runs};
     use crate::source::{MetricPoint, MetricSeries, WORKFLOW_SAMPLE};
@@ -540,7 +540,7 @@ mod store {
     /// # Errors
     ///
     /// Fails if the schema can't be read or a table can't be created.
-    pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+    pub async fn migrate(connection: &Connection) -> laravel::Result<()> {
         if !connection.schema().has_table(METRICS_TABLE).await? {
             connection
                 .schema()
