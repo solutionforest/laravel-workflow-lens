@@ -956,7 +956,7 @@ mod tests {
             // An unknown run queues nothing.
             assert!(
                 !DbSource
-                    .requeue(&RunId::generate().to_string())
+                    .requeue(&laravel::str::uuid7().to_string())
                     .await
                     .map_err(laravel::Error::msg)?
             );
@@ -1130,7 +1130,11 @@ mod tests {
             let request = BulkRequest {
                 action: "retry".into(),
                 // An unknown run is skipped, not an error.
-                ids: vec![first.clone(), second.clone(), RunId::generate().to_string()],
+                ids: vec![
+                    first.clone(),
+                    second.clone(),
+                    laravel::str::uuid7().to_string(),
+                ],
                 actor_ip: "::1".into(),
                 actor: Some("ops@example.com".into()),
             };
@@ -1153,7 +1157,7 @@ mod tests {
             // The app's own batches, and nonsense, are not ours to show or stop.
             assert!(ok(DbSource.bulk_progress("nonsense").await)?.is_none());
             assert!(!ok(DbSource
-                .bulk_cancel(&RunId::generate().to_string())
+                .bulk_cancel(&laravel::str::uuid7().to_string())
                 .await)?);
             Ok(())
         })

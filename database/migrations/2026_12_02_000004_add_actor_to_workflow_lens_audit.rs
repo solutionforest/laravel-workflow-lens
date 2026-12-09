@@ -1,7 +1,7 @@
 //! Workflow Lens: who acted, beside the IP. Registered by [`crate::WorkflowLens`].
 
-use laravel::db::AnyConnection;
+use laravel::db::Connection;
 
-pub(crate) async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+pub(crate) async fn migrate(connection: &Connection) -> laravel::Result<()> {
     crate::audit::migrate(connection).await
 }

@@ -101,7 +101,7 @@ async fn api_stats() -> laravel::Result<Response> {
 
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let runtime = format!(
-        "laravel-rust 0.2.0 · laravel-workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
+        "laravel-rust 0.3.0 · laravel-workflow-lens {} · {}-{} · {} CPU {} · read-only public sandbox",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
         std::env::consts::OS,

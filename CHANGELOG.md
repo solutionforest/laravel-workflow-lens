@@ -6,6 +6,9 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+### Changed
+- Support **Laravel Rust 0.3.x**: bumped `laravel-rust` to `0.3.0`. The unified database layer replaced the `Any*` connection types, so bundled and example migrations now take `&laravel::db::Connection` and the worker heartbeat mints its process ID with `laravel::str::uuid7()` (the framework made `RunId::generate` private). The compatibility table, Pages site, and examples now reference `laravel-rust` 0.3.0.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added
