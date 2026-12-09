@@ -6,6 +6,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Changed
 - Support **Laravel Rust 0.3.x**: bumped `laravel-rust` to `0.3.0`. The unified database layer replaced the `Any*` connection types, so bundled and example migrations now take `&laravel::db::Connection` and the worker heartbeat mints its process ID with `laravel::str::uuid7()` (the framework made `RunId::generate` private). The compatibility table, Pages site, and examples now reference `laravel-rust` 0.3.0.
 - **Breaking** for manual wiring: the public `history::migrate`, `history::add_version_column`, `audit::migrate`, `metrics::migrate` and `workers::migrate` now take `&laravel::db::Connection` instead of `&AnyConnection`; update your own migration files that call them.
@@ -107,7 +109,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.2.4...v0.3.0
