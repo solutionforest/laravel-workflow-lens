@@ -4,9 +4,8 @@
 use std::sync::OnceLock;
 
 use jiff::{SignedDuration, Timestamp};
-use laravel::db::{self, AnyConnection, col};
+use laravel::db::{self, Connection, col};
 use laravel::foundation::{Host, host};
-use laravel::workflow::RunId;
 
 const TABLE: &str = "workflow_lens_workers";
 /// This process, for as long as it lives.
@@ -19,7 +18,7 @@ const FORGET: SignedDuration = SignedDuration::from_hours(24);
 /// # Errors
 ///
 /// Fails if the schema can't be read or the table can't be created.
-pub async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(connection: &Connection) -> laravel::Result<()> {
     if !connection.schema().has_table(TABLE).await? {
         connection
             .schema()
@@ -63,7 +62,7 @@ pub async fn beat() -> laravel::Result<()> {
         return Ok(());
     }
     record(
-        ID.get_or_init(|| RunId::generate().to_string()),
+        ID.get_or_init(|| laravel::str::uuid7().to_string()),
         &connection,
         &queues,
         Timestamp::now(),

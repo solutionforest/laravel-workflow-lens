@@ -2,7 +2,7 @@
 name = "laravel-workflow-lens"
 version = "0.4.0"
 edition = "2024"
-# laravel-rust 0.2.0 needs 1.99; CI builds with exactly this toolchain too.
+# laravel-rust 0.3.0 needs 1.99; CI builds with exactly this toolchain too.
 rust-version = "1.99"
 description = "Horizon-style observability and recovery dashboard for Laravel Rust durable workflows"
 license = "MIT"
@@ -43,7 +43,7 @@ postgres = ["laravel-rust/database-postgres"]
 minijinja = { version = "2.24", features = ["urlencode"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-laravel-rust = { version = "0.2.0", optional = true }
+laravel-rust = { version = "0.3.0", optional = true }
 jiff = "1"
 
 [dev-dependencies]

@@ -1,6 +1,6 @@
 # Workflow Lens — Laravel Cloud Public Demo
 
-A self-contained, security-hardened live demo for **Workflow Lens** + **Laravel Rust 0.2.0**, modeled on single-binary Laravel Cloud demos.
+A self-contained, security-hardened live demo for **Workflow Lens** + **Laravel Rust 0.3.0**, modeled on single-binary Laravel Cloud demos.
 
 Visitors land on `/` to trigger real durable workflows with one click (multi-step onboarding, human approval waits, flaky payment failures, 2-day sleeps, and a full showcase seed), watch live server and run stats update every 2 seconds, and jump straight into `/workflows` to explore every screen of Workflow Lens.
 

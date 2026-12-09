@@ -34,9 +34,9 @@ Register one service provider and open **`/workflows`** to inspect Gantt timelin
 
 | Workflow Lens | Laravel Rust | Rust MSRV | Verified Databases | Status |
 |---|---|---|---|---|
-| `0.4.x` | `0.2.0` | `1.99+` | SQLite, PostgreSQL 16, MySQL 8, MariaDB 10.11 | Pre-1.0 (checked every 3h) |
+| `0.4.x` | `0.3.0` | `1.99+` | SQLite, PostgreSQL 16, MySQL 8, MariaDB 10.11 | Pre-1.0 (checked every 3h) |
 
-> Workflow Lens tracks `laravel-rust` `0.2.x` and stays pre-1.0 until the framework itself is production-ready. CI verifies SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
+> Workflow Lens tracks `laravel-rust` `0.3.x` and stays pre-1.0 until the framework itself is production-ready. CI verifies SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
 ---
 
