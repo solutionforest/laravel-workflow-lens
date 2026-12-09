@@ -29,6 +29,13 @@ use crate::thresholds;
 use crate::timeline;
 use crate::trace;
 
+/// `MiniJinja` 3 converts template contexts only through `Into<Value>` and no longer
+/// serializes serde values implicitly, so structs and row collections go through
+/// [`minijinja::value::Serde`].
+fn v<T: serde::Serialize>(value: T) -> minijinja::Value {
+    minijinja::Value::from(minijinja::value::Serde(value))
+}
+
 const SAMPLE: usize = 1000;
 const PAGE: usize = 50;
 /// Most runs one bulk or group action touches.
@@ -324,7 +331,7 @@ impl Panel {
         };
         Ok(context! {
             stuck => stuck.join(" "),
-            overdue, lost, can_act => !settings.read_only,
+            overdue => v(&overdue), lost, can_act => !settings.read_only,
             recover_age => age.map(timeline::human),
             recover_stale => age.is_some_and(|ms| ms > STALE_RECOVER_MS),
         })
@@ -350,7 +357,7 @@ impl Panel {
         let recent: Vec<&RunRow> = runs.iter().take(8).collect();
         let health = self.health(settings).await?;
         Ok(context! {
-            base => self.base(), stats, failed, recent, sample => SAMPLE, read_only => true, ..health,
+            base => self.base(), stats, failed => v(&failed), recent => v(&recent), sample => SAMPLE, read_only => true, ..health,
         })
     }
 
@@ -399,7 +406,7 @@ impl Panel {
         self.render(
             "paused.html",
             context! {
-                base => self.base(), page => "paused", tab, tabs, rows,
+                base => self.base(), page => "paused", tab, tabs, rows => v(rows),
                 capped => paused.capped, limit => PAUSED_LIMIT,
                 read_only => settings.read_only, ..health,
             },
@@ -432,7 +439,7 @@ impl Panel {
             "failures.html",
             context! {
                 base => self.base(), page => "failures", note,
-                selected => selected, runs, groups => &groups,
+                selected => v(selected), runs => v(&runs), groups => v(&groups),
                 capped => found.capped, sample => WORKFLOW_SAMPLE, limit => BULK,
                 can_act => !settings.read_only, read_only => true,
             },
@@ -780,7 +787,7 @@ impl Panel {
                 "bulk.html",
                 context! {
                     base => self.base(), page => "runs", note, preview => (), id,
-                    title => format!("Bulk: {}", progress.title), progress,
+                    title => format!("Bulk: {}", progress.title), progress => v(&progress),
                     read_only => settings.read_only,
                 },
             ),
@@ -945,12 +952,12 @@ impl Panel {
                 let next = runs.len() > PAGE;
                 runs.truncate(PAGE);
                 let ctx = context! {
-                    base => self.base(), page => "runs", runs, statuses => STATUSES,
+                    base => self.base(), page => "runs", runs => v(runs), statuses => STATUSES,
                     status => status.unwrap_or_default(), workflow => workflow.unwrap_or_default(),
                     from => from.map_or_default(|d| d.to_string()),
                     through => through.map_or_default(|d| d.to_string()),
                     search, number, next, note, read_only => settings.read_only,
-                    views => settings.views, viewer => req.actor.role == Role::Viewer,
+                    views => v(&settings.views), viewer => req.actor.role == Role::Viewer,
                 };
                 self.render(if rows_only { "rows.html" } else { "runs.html" }, ctx)
             }
@@ -966,7 +973,7 @@ impl Panel {
         match self.queue_health().await {
             Ok(rows) => self.render(
                 "queues.html",
-                context! { base => self.base(), page => "queues", queues => rows },
+                context! { base => self.base(), page => "queues", queues => v(rows) },
             ),
             Err(e) => Resp::text(500, &e),
         }
@@ -977,7 +984,7 @@ impl Panel {
             Ok(workflows) => self.render(
                 "workflows.html",
                 context! {
-                    base => self.base(), page => "workflows", workflows, sample => WORKFLOW_SAMPLE,
+                    base => self.base(), page => "workflows", workflows => v(workflows), sample => WORKFLOW_SAMPLE,
                 },
             ),
             Err(e) => Resp::text(500, &e),
@@ -1027,7 +1034,7 @@ impl Panel {
                 workflow => workflow.unwrap_or_default(),
                 workflows => series.workflows,
                 from_snapshots => series.from_snapshots,
-                charts,
+                charts => v(charts),
                 prometheus => settings.prometheus,
             },
         )
@@ -1101,7 +1108,7 @@ impl Panel {
         let payload = self.source.payload(id).await?.unwrap_or_default();
         Ok(Some(context! {
             purged => payload.purged,
-            blocks => payload::blocks(&payload, &settings.mask),
+            blocks => v(payload::blocks(&payload, &settings.mask)),
         }))
     }
 
@@ -1159,15 +1166,15 @@ impl Panel {
                 };
                 self.render(
                     "run.html",
-                    context! { base => self.base(), page => "runs", run, timeline, flow, note, log, lost, payload, trace, version, read_only => settings.read_only },
+                    context! { base => self.base(), page => "runs", run => v(&run), timeline => v(&timeline), flow => v(&flow), note, log => v(&log), lost, payload, trace, version, read_only => settings.read_only },
                 )
             }
             Ok(None) => match self.source.archived_run(id).await {
                 Ok(Some(row)) => self.render(
                     "run.html",
                     context! {
-                        log => self.source.audit_log(id).await.unwrap_or_default(),
-                        base => self.base(), page => "runs", run => row.run,
+                        log => v(self.source.audit_log(id).await.unwrap_or_default()),
+                        base => self.base(), page => "runs", run => v(&row.run),
                         archived_steps => row.archived_steps, note, read_only => true, lost => false,
                         payload => (),
                         version => self.source.versions(vec![id.to_owned()]).await.unwrap_or_default().remove(id),
@@ -1262,7 +1269,7 @@ impl Panel {
             .collect::<Vec<_>>()
             .join("\n");
         self.render("settings.html", context! {
-            base => self.base(), page => "settings", settings, rules_text, ip => req.ip.to_string(),
+            base => self.base(), page => "settings", settings => v(settings), rules_text, ip => req.ip.to_string(),
             message => message.map(|m| m.0), is_error => message.is_some_and(|m| m.1),
         })
     }
