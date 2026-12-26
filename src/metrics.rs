@@ -161,7 +161,7 @@ pub fn build_charts(points: &[MetricPoint], hours: u32, now: Timestamp) -> Chart
     let total_runs: u64 = points.iter().map(|p| p.total).sum();
     let completed_runs: u64 = points.iter().map(|p| p.completed).sum();
     let failed_runs: u64 = points.iter().map(|p| p.failed).sum();
-    let failure_rate = (total_runs > 0).then(|| failed_runs as f64 * 100.0 / total_runs as f64);
+    let failure_rate = (total_runs > 0).then_some(failed_runs as f64 * 100.0 / total_runs as f64);
     let peak_throughput = points.iter().map(|p| p.total).max().unwrap_or(0);
     let latest_p95 = points.last().map(|p| human(p.p95_ms));
     let peak_p95_ms = points.iter().map(|p| p.p95_ms).max().unwrap_or(0);
