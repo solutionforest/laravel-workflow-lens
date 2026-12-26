@@ -6,6 +6,11 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-26
+
+### Changed
+- Updated dependencies: `tokio` 1.55.0, `serde` 1.0.230, `serde_json` 1.0.157, and `jiff` 1.1.1 (also in `examples/app`).
+
 ## [0.6.0] - 2026-12-26
 
 ### Changed
@@ -115,7 +120,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...v0.4.0
