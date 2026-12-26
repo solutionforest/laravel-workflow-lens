@@ -256,7 +256,7 @@ impl WorkflowStats {
             workflow,
             total: self.total,
             success_rate: (self.ended > 0)
-                .then(|| self.completed as f64 * 100.0 / self.ended as f64),
+                .then_some(self.completed as f64 * 100.0 / self.ended as f64),
             average_ms: (size > 0)
                 .then(|| self.durations.iter().map(|&ms| ms as f64).sum::<f64>() / size as f64),
             p95_ms: (size > 0).then(|| self.durations[size - size / 20 - 1]),
