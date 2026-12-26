@@ -6,6 +6,12 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+### Changed
+- Support **Laravel Rust 0.5.x**: bumped `laravel-rust` to `0.5.0` (from `0.3.0`, applying the framework's 0.4 and 0.5 upgrade guides). No source changes were required; the compatibility table, examples, and Pages site now reference `laravel-rust` 0.5.0.
+- Adjusted template contexts for **MiniJinja 3.1** (`minijinja` bumped from 2.24 to 3.1); templates keep the same output.
+
 ## [0.5.0] - 2026-12-09
 
 ### Changed
@@ -109,7 +115,8 @@ All notable changes to Workflow Lens are documented in this file. The format fol
 
 Initial release featuring the Dashboard, Workflows catalog, retained run history, time-scaled Gantt run timeline, Paused board with overdue detection, Failures and recovery center with audit logging, IP access rules, and read-only mode. Verified against SQLite, PostgreSQL 16, MySQL 8, and MariaDB 10.11.
 
-[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/solutionforest/laravel-workflow-lens/compare/v0.3.0...v0.3.1
